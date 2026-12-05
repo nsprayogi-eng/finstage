@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#1b2a4a" />
+  <title>FinStage — Powered by Baam Entertainment</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./css/app.css" />
+</head>
+<body>
+
+  <div id="gameToast" class="toast-game hidden">QUEST COMPLETE! +25 XP</div>
+
+  <header class="hud hidden" id="topbar">
+    <div class="hud-top">
+      <div>
+        <div class="brand-title">FinStage</div>
+        <div class="brand-sub">Powered by Baam Entertainment</div>
+      </div>
+      <div style="display:flex; gap:5px; align-items:center;">
+        <button type="button" class="hud-btn dark" id="btnRefresh" title="Muat Ulang Data">↻</button>
+        <button type="button" class="hud-btn dark" id="btnSound" title="Suara Efek Game">🔊</button>
+        <button type="button" class="hud-btn" id="btnSwitchEvent">Event</button>
+      </div>
+    </div>
+    <div class="resource-bar" id="hudResourceBar">
+      <div class="res-pill" title="Sisa Kas">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#facc15" stroke="#854d0e" stroke-width="2"/><text x="12" y="16" text-anchor="middle" font-size="11" font-weight="900" fill="#713f12">Rp</text></svg>
+        <span id="hudSisa">Rp 0</span>
+      </div>
+      <div class="res-pill" title="Dana Masuk / Modal">
+        <svg viewBox="0 0 24 24"><polygon points="12,2 22,9 18,21 6,21 2,9" fill="#38bdf8" stroke="#0369a1" stroke-width="2"/></svg>
+        <span id="hudModal">Rp 0</span>
+      </div>
+      <div class="res-pill" title="Belum Reimburs">
+        <svg viewBox="0 0 24 24"><path d="M12 2L4 6v6c0 5.5 3.4 9.5 8 11 4.6-1.5 8-5.5 8-11V6l-8-4z" fill="#fb923c" stroke="#9a3412" stroke-width="2"/></svg>
+        <span id="hudReimb">Rp 0</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="offlineBanner" class="alert alert-warn hidden">
+      <div class="row-between" style="align-items: center; flex-wrap: wrap;">
+        <span id="offlineText">0 transaksi menunggu sinkronisasi.</span>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm" id="btnSyncOffline" style="margin:0;">Sinkronkan</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnOpenOfflineQueue" style="margin:0;">Kelola</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="eventLockedBanner" class="alert alert-info hidden">
+      Event ini berstatus <strong>SELESAI (TERKUNCI)</strong>. Data hanya dapat dilihat, diunduh, dan dicetak (tidak bisa diubah).
+    </div>
+
+    <!-- HALAMAN 1: LOGIN -->
+    <section id="viewLogin" class="card" style="margin-top: 24px;">
+      <div style="text-align: center; margin-bottom: 10px;">
+        <div class="brand-title" style="font-size: 28px; color: #6e3f1d; text-shadow: 0 2px 0 #fde047;">FinStage</div>
+        <div class="brand-sub" style="color: #6b4c35;">Powered by Baam Entertainment</div>
+      </div>
+      <div id="loginMsg"></div>
+      <form id="formLogin">
+        <label for="loginEmail">Email</label>
+        <input type="email" id="loginEmail" placeholder="nama@konser.id" autocomplete="email" required />
+        <label for="loginPin">PIN</label>
+        <div class="input-pass-wrap">
+          <input type="password" id="loginPin" inputmode="numeric" placeholder="Masukkan PIN" autocomplete="current-password" required />
+          <button type="button" class="btn-eye" data-toggle-pin="loginPin" aria-label="Tampilkan atau sembunyikan PIN">👁️</button>
+        </div>
+        <div id="apiConfigWrap" class="hidden">
+          <label for="loginApiUrl">URL API Cloudflare Worker</label>
+          <input type="url" id="loginApiUrl" placeholder="https://finstage-api.nama-anda.workers.dev" />
+        </div>
+        <button type="submit" class="btn" id="btnLogin">Mulai Petualangan</button>
+        <div style="text-align: center; margin-top: 10px;">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnToggleApiConfig" style="font-size: 11px;">⚙️ Atur Server API</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- HALAMAN 2: PILIH EVENT -->
+    <section id="viewEvents" class="hidden">
+      <div class="card">
+        <h2>Pilih Arena / Event</h2>
+        <div class="row-between" style="align-items:center; margin-bottom:10px; flex-wrap:wrap;">
+          <span class="muted" id="eventsUserInfo">-</span>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshEvents">Muat Ulang</button>
+            <button type="button" class="btn btn-danger btn-sm" id="btnEventsLogout">Keluar</button>
+          </div>
+        </div>
+        <p class="muted" style="margin-top:0;">Pilih event yang ingin dikelola atau buat event baru.</p>
+        <div id="eventList">Memuat daftar event...</div>
+      </div>
+
+      <div class="card navy hidden" id="cardNewEvent">
+        <h3>+ Buat Event Baru (Admin)</h3>
+        <div id="newEventMsg"></div>
+        <label for="evtNama">Nama Event</label>
+        <input type="text" id="evtNama" placeholder="Contoh: Soundfest Surabaya 2027" />
+        <label for="evtTanggal">Tanggal Event</label>
+        <input type="date" id="evtTanggal" />
+        <button type="button" class="btn" id="btnBuatEvent">Buat Event</button>
+      </div>
+    </section>
+
+    <!-- TAB 1: BERANDA -->
+    <section id="tabBeranda" class="hidden">
+      <div class="card navy" style="padding: 12px 14px;">
+        <div class="row-between" style="align-items: center;">
+          <div style="display:flex; gap:10px; align-items:center;">
+            <svg viewBox="0 0 48 48" style="width:44px; height:44px; flex-shrink:0;">
+              <circle cx="24" cy="24" r="22" fill="#facc15" stroke="#2c180b" stroke-width="3"/>
+              <path d="M14 22l10-10 10 10v12H14V22z" fill="#4f46e5" stroke="#2c180b" stroke-width="2.5"/>
+              <circle cx="24" cy="24" r="5" fill="#fde047" stroke="#2c180b" stroke-width="2"/>
+            </svg>
+            <div>
+              <div style="font-weight: 900; font-size: 15px;" id="heroName">FinStage</div>
+              <div class="muted" style="font-size: 11px;" id="heroSub">Powered by Baam Entertainment</div>
+            </div>
+          </div>
+          <span class="pill" style="background:#fde047; color:#2b1810;" id="rankBadge">ROOKIE</span>
+        </div>
+        <div class="game-bar-wrap" style="height: 11px; margin-top: 8px;">
+          <div class="game-bar xp" id="xpBar" style="width: 20%;"></div>
+        </div>
+        <div class="xp-meta">
+          <span id="lblEventAktif">Event: -</span>
+          <span id="xpText">0 XP</span>
+        </div>
+      </div>
+
+      <div id="warningSaldo" class="alert alert-danger hidden">
+        PERINGATAN HP KRITIS: Sisa kas bersih kurang dari 20% atau minus!
+      </div>
+
+      <div class="card">
+        <h2 id="judulRingkasan">Peti Kas Event</h2>
+        <div class="stat-box" style="margin-bottom: 10px;">
+          <div class="stat-label" id="lblSisaUtama">Sisa Kas</div>
+          <div class="stat-val" id="valSisaUtama" style="font-size: 22px;">Rp 0</div>
+          <div class="game-bar-wrap"><div class="game-bar" id="progBar" style="width: 100%;"></div></div>
+          <div class="muted" id="valPersen">0% terpakai</div>
+        </div>
+        <div class="grid-2">
+          <div class="stat-box">
+            <div class="stat-label" id="lblDanaMasuk">Total Modal</div>
+            <div class="stat-val" id="valDanaMasuk">Rp 0</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label" id="lblTerpakai">Terpakai</div>
+            <div class="stat-val" id="valTerpakai">Rp 0</div>
+          </div>
+        </div>
+        <div class="grid-2" style="margin-top: 10px;">
+          <div class="stat-box" id="boxKasInduk">
+            <div class="stat-label">Tunai di Kas Induk</div>
+            <div class="stat-val" id="valKasInduk">Rp 0</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">Belum Direimburs</div>
+            <div class="stat-val" id="valBelumReimb" style="color: #c2410c;">Rp 0</div>
+          </div>
+        </div>
+        <div class="stat-box hidden" id="boxDisetorBalik" style="margin-top: 10px;">
+          <div class="stat-label">Setor Balik Sisa Kas PIC → Kas Induk</div>
+          <div class="stat-val" id="valDisetorBalik" style="color: #0ea5e9;">Rp 0</div>
+        </div>
+        <div id="boxSisaBersih" class="net-box hidden">
+          <div class="stat-label">Sisa Anggaran Bersih (Setelah Utang Reimburs)</div>
+          <div class="stat-val" id="valSisaBersih">Rp 0</div>
+        </div>
+      </div>
+
+      <div class="card navy hidden" id="cardPicWallets">
+        <h3>Papan Saldo Kas PIC</h3>
+        <div id="listPicWallets" class="muted">Belum ada alokasi ke PIC.</div>
+      </div>
+
+      <div class="card hidden" id="cardRabOverview">
+        <h3>Pagu Anggaran (RAB vs Realisasi)</h3>
+        <div id="listRabOverview" class="muted">Belum ada pagu RAB ditetapkan.</div>
+        <div id="wrapAdminRabForm" class="hidden" style="margin-top: 12px; padding-top: 10px; border-top: 1px dashed #cbd5e1;">
+          <h4 style="margin: 0 0 6px; font-size: 13px;">Atur / Ubah Pagu Bidang (Admin)</h4>
+          <div id="rabMsg"></div>
+          <label for="rabBidang">Nama Bidang</label>
+          <input type="text" id="rabBidang" list="listBidangDatalist" placeholder="Mis: Acara / Konsumsi / Dekorasi" />
+          <label for="rabPagu">Nominal Pagu RAB (Rp)</label>
+          <input type="text" id="rabPagu" inputmode="numeric" autocomplete="off" placeholder="Mis: 5.000.000" />
+          <div id="rabPaguPreview" class="nominal-preview">Terbaca: Rp 0</div>
+          <button type="button" class="btn btn-sm" id="btnSimpanRab">Simpan Pagu RAB</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 id="judulBreakdown">Statistik Pengeluaran</h3>
+        <div id="listBreakdown" class="muted">Belum ada pengeluaran.</div>
+      </div>
+
+      <div class="card navy hidden" id="cardPicAlokasi">
+        <h3>Dana Masuk dari Kas Induk</h3>
+        <div id="listPicAlokasi" class="muted">Belum ada transfer dana.</div>
+      </div>
+
+      <div class="card navy hidden" id="cardAdminHistory">
+        <h3>Riwayat Modal &amp; Alokasi Kas Induk</h3>
+        <div id="listAdminHistory" class="muted">Belum ada catatan modal atau alokasi.</div>
+      </div>
+
+      <div class="card" id="cardSetorBalik">
+        <h3>Setor Balik Sisa Kas PIC → Kas Induk</h3>
+        <p class="muted" style="margin: 0 0 8px;">Catat pengembalian sisa uang tunai Kas PIC ke Kas Induk agar saldo Kas Induk &amp; Kas PIC tetap akurat.</p>
+        <div id="retMsg"></div>
+        <div class="grid-2">
+          <div>
+            <label for="retTanggal">Tanggal Setor Balik</label>
+            <input type="date" id="retTanggal" />
+          </div>
+          <div id="wrapRetBidang" class="hidden">
+            <label for="retBidang">Bidang PIC</label>
+            <input type="text" id="retBidang" list="listBidangDatalist" placeholder="Pilih bidang..." />
+          </div>
+        </div>
+        <label for="retNominal">Nominal Disetor Balik (Rp)</label>
+        <input type="text" id="retNominal" inputmode="numeric" autocomplete="off" placeholder="Mis: 250.000" />
+        <div id="retNominalPreview" class="nominal-preview">Terbaca: Rp 0</div>
+        <label for="retCatatan">Catatan (opsional)</label>
+        <input type="text" id="retCatatan" placeholder="Mis: Sisa tunai belanja logistik H-1" />
+        <label for="retBukti">Foto Bukti Serah Terima (opsional)</label>
+        <input type="file" id="retBukti" accept="image/*" />
+        <img id="retPreview" class="preview-img hidden" alt="Preview bukti setor balik" />
+        <button type="button" class="btn btn-success" id="btnSimpanSetorBalik">Catat Setor Balik</button>
+        <div id="listSetorBalik" style="margin-top: 12px;" class="muted">Belum ada catatan setor balik.</div>
+      </div>
+
+      <div class="card hidden" id="cardAdminModal">
+        <h3>Kelola Kas Induk (Admin)</h3>
+        <div id="modalMsg"></div>
+        <label for="adminKasMode">Pilih Aksi Kas Induk</label>
+        <select id="adminKasMode">
+          <option value="modal">Tambah Modal Masuk ke Kas Induk</option>
+          <option value="alokasi">Kirim / Alokasi Dana ke Kas PIC</option>
+        </select>
+        <div class="grid-2">
+          <div><label for="modTanggal">Tanggal</label><input type="date" id="modTanggal" /></div>
+          <div>
+            <label for="modNominal">Nominal (Rp)</label>
+            <input type="text" id="modNominal" inputmode="numeric" placeholder="5.000.000" />
+            <div class="nominal-preview" id="modNominalPreview">Terbaca: Rp 0</div>
+          </div>
+        </div>
+        <div id="wrapModalSumber">
+          <label for="modSumber">Sumber Modal</label>
+          <input type="text" id="modSumber" placeholder="Contoh: Kas Baam / Sponsor" />
+        </div>
+        <div id="wrapAlokasiBidang" class="hidden">
+          <label for="alokBidang">Bidang Tujuan Kas PIC</label>
+          <input type="text" id="alokBidang" placeholder="Contoh: Produksi" list="listBidangDatalist" />
+        </div>
+        <datalist id="listBidangDatalist"></datalist>
+        <label for="modCatatan">Catatan (opsional)</label>
+        <input type="text" id="modCatatan" placeholder="Opsional" />
+        <button type="button" class="btn btn-success" id="btnSimpanKasInduk">Simpan ke Kas Induk</button>
+      </div>
+    </section>
+
+    <!-- TAB 2: TAMBAH PENGELUARAN -->
+    <section id="tabTambah" class="hidden">
+      <div class="card">
+        <h2>Misi Catat Pengeluaran</h2>
+        <div id="addMsg"></div>
+
+        <label>Foto Nota (+25 XP, Kompres + OCR Otomatis)</label>
+        <div class="photo-actions">
+          <label class="btn btn-secondary btn-sm file-btn" for="inpFotoKamera">📷 Kamera</label>
+          <label class="btn btn-secondary btn-sm file-btn" for="inpFotoGaleri">🖼️ Galeri / Screenshot</label>
+        </div>
+        <input type="file" id="inpFotoKamera" class="sr-only" accept="image/*" capture="environment" />
+        <input type="file" id="inpFotoGaleri" class="sr-only" accept="image/*" />
+        <img id="previewNota" class="preview-img hidden" alt="Pratinjau nota" />
+        <div id="wrapHapusFoto" class="photo-remove-row hidden">
+          <button type="button" class="btn btn-danger btn-sm" id="btnHapusFoto">Hapus Foto</button>
+        </div>
+        <div id="ocrStatus" class="alert alert-info hidden" style="margin-top: 8px;"></div>
+
+        <div class="grid-2">
+          <div><label for="inpTanggal">Tanggal</label><input type="date" id="inpTanggal" /></div>
+          <div>
+            <label for="inpNominal">Nominal (Rp)</label>
+            <input type="text" id="inpNominal" inputmode="numeric" placeholder="150.000" />
+            <div class="nominal-preview" id="inpNominalPreview">Terbaca: Rp 0</div>
+          </div>
+        </div>
+
+        <label for="inpBidang">Bidang</label>
+        <select id="inpBidang"></select>
+
+        <label for="inpKategori">Kategori</label>
+        <select id="inpKategori"></select>
+
+        <label for="inpVendor">Nama Toko / Vendor (opsional)</label>
+        <input type="text" id="inpVendor" placeholder="Opsional — misal: Toko Jaya Sound" />
+
+        <label for="inpKeterangan">Keterangan</label>
+        <input type="text" id="inpKeterangan" placeholder="Contoh: Sewa kabel XLR 10 buah" />
+
+        <label for="inpDibayar">Dibayar Dari</label>
+        <select id="inpDibayar">
+          <option value="Kas PIC">Kas PIC</option>
+          <option value="Pribadi">Dana Pribadi (Reimburs ke Kas Induk)</option>
+        </select>
+
+        <button type="button" class="btn btn-success" id="btnSimpanExp">Selesaikan &amp; Simpan</button>
+      </div>
+    </section>
+
+    <!-- TAB 3: RIWAYAT & LPJ -->
+    <section id="tabRiwayat" class="hidden">
+      <div class="card navy">
+        <div class="row-between" style="align-items: center; margin-bottom: 8px; flex-wrap: wrap;">
+          <h2 style="margin: 0;">Riwayat &amp; LPJ</h2>
+          <div style="display: flex; gap: 5px; flex-wrap: wrap;">
+            <button type="button" class="btn btn-success btn-sm" id="btnExportExcel">Excel (.xlsx)</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnExportCsv">CSV</button>
+            <button type="button" class="btn btn-sm" id="btnPrintLpj">LPJ PDF</button>
+          </div>
+        </div>
+        <div id="riwayatMsg"></div>
+        <input type="search" id="searchExp" placeholder="Cari toko, keterangan, kategori, nominal, pencatat..." />
+        <div class="grid-2" style="margin-top: 8px;">
+          <div><label for="tglDari" style="margin-top:0;">Dari Tanggal</label><input type="date" id="tglDari" /></div>
+          <div><label for="tglSampai" style="margin-top:0;">Sampai Tanggal</label><input type="date" id="tglSampai" /></div>
+        </div>
+        <div class="grid-2" style="margin-top: 8px;">
+          <select id="filterSumber">
+            <option value="semua">Semua Sumber Dana</option>
+            <option value="Kas Induk">Kas Induk</option>
+            <option value="Kas PIC">Kas PIC</option>
+            <option value="Pribadi">Dana Pribadi</option>
+          </select>
+          <select id="filterReimb">
+            <option value="semua">Semua Status</option>
+            <option value="belum">Belum Reimburs</option>
+            <option value="sudah">Sudah Reimburs</option>
+          </select>
+        </div>
+        <select id="filterBidang" class="hidden" style="margin-top: 8px;"></select>
+        <label class="chk-inline" style="margin-top: 10px;">
+          <input type="checkbox" id="chkLpjPhotos" checked />
+          <span>Sertakan Lampiran Grid Foto Nota &amp; Bukti Transfer di LPJ PDF</span>
+        </label>
+      </div>
+      <div class="card" id="listRiwayat">Memuat riwayat...</div>
+      <div class="card navy hidden" id="cardAdminAudit">
+        <div class="row-between" style="align-items: center; margin-bottom: 8px;">
+          <h3 style="margin: 0;">Jejak Audit Aktivitas (Admin)</h3>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnLoadAudit" style="width: auto; margin-top: 0;">Muat Log</button>
+        </div>
+        <div id="auditMsg"></div>
+        <input type="search" id="searchAudit" placeholder="Cari aktor, aksi, atau detail ID..." style="margin-bottom: 8px;" />
+        <div id="listAuditLogs" class="muted">Tekan "Muat Log" untuk memeriksa jejak audit.</div>
+      </div>
+    </section>
+
+    <!-- TAB 4: REIMBURS -->
+    <section id="tabReimburs" class="hidden">
+      <div class="card">
+        <h2>Peti Reimburs (Dana Pribadi → Kas Induk)</h2>
+        <div class="stat-box" style="margin-bottom: 10px;">
+          <div class="stat-label">Total Masih Harus Diganti Kas Induk</div>
+          <div class="stat-val" id="reimbTotalBelum" style="color: #c2410c;">Rp 0</div>
+        </div>
+        <div id="cardReimbSummaryByKru" class="hidden" style="margin-bottom: 10px;">
+          <h3 style="margin: 0 0 6px; font-size: 14px;">Ringkasan Pending per Kru &amp; Info Rekening</h3>
+          <div id="listReimbByKru"></div>
+        </div>
+        <div id="batchReimbBar" class="reimb-batch-bar hidden">
+          <div id="batchReimbInfo" style="font-weight: 800; font-size: 13px;">0 nota dipilih</div>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <button type="button" class="btn btn-success btn-sm" id="btnProcessBatchReimb" style="width: auto; margin-top: 0;">Bayar Sekaligus</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnClearBatchReimb" style="width: auto; margin-top: 0;">Batal Pilih</button>
+          </div>
+        </div>
+        <div class="grid-2" style="margin-bottom: 10px;">
+          <input type="search" id="searchReimb" placeholder="Cari vendor, PIC, keterangan..." />
+          <select id="filterReimbStatus">
+            <option value="semua">Semua Status</option>
+            <option value="belum">Belum Lunas</option>
+            <option value="sudah">Sudah Lunas</option>
+          </select>
+        </div>
+        <div id="reimbMsg"></div>
+        <div id="listReimburs">Memuat data...</div>
+      </div>
+    </section>
+
+    <!-- TAB 5: AKUN -->
+    <section id="tabAkun" class="hidden">
+      <div class="card navy">
+        <h2>Profil Hero</h2>
+        <p style="margin: 4px 0;"><strong id="accNama">-</strong></p>
+        <p class="muted" id="accEmail" style="margin: 0 0 6px;">-</p>
+        <p class="muted" id="accInfo" style="margin: 0;">-</p>
+        <button type="button" class="btn btn-secondary" id="btnToggleTheme">Ganti Latar Siang / Malam</button>
+      </div>
+      <div class="card" id="cardBankProfile">
+        <h3>Rekening Penerima Reimburs</h3>
+        <p class="muted" style="margin: 0 0 8px;">Data rekening ini ditampilkan ke Bendahara / Admin saat memproses penggantian Dana Pribadi Anda.</p>
+        <div id="bankMsg"></div>
+        <label for="inpBankNama">Nama Bank / E-Wallet</label>
+        <input type="text" id="inpBankNama" placeholder="Mis: BCA / Mandiri / BRI / GoPay" />
+        <label for="inpBankRekening">Nomor Rekening / No. HP E-Wallet</label>
+        <input type="text" id="inpBankRekening" inputmode="numeric" placeholder="Mis: 1234567890" />
+        <label for="inpBankAtasNama">Atas Nama</label>
+        <input type="text" id="inpBankAtasNama" placeholder="Nama pemilik rekening" />
+        <button type="button" class="btn btn-success" id="btnSimpanBank">Simpan Rekening</button>
+      </div>
+
+      <div class="card">
+        <h3>Ganti PIN</h3>
+        <div id="pinMsg"></div>
+        <label for="inpPinBaru">PIN Baru (4–8 digit angka)</label>
+        <div class="input-pass-wrap">
+          <input type="password" id="inpPinBaru" inputmode="numeric" placeholder="Contoh: 4821" />
+          <button type="button" class="btn-eye" data-toggle-pin="inpPinBaru" aria-label="Tampilkan atau sembunyikan PIN baru">👁️</button>
+        </div>
+        <label for="inpPinBaruConfirm">Ulangi PIN Baru</label>
+        <div class="input-pass-wrap">
+          <input type="password" id="inpPinBaruConfirm" inputmode="numeric" placeholder="Ketik ulang PIN baru" />
+          <button type="button" class="btn-eye" data-toggle-pin="inpPinBaruConfirm" aria-label="Tampilkan atau sembunyikan konfirmasi PIN">👁️</button>
+        </div>
+        <button type="button" class="btn" id="btnGantiPin">Simpan PIN Baru</button>
+      </div>
+
+      <div class="card">
+        <h3>Kelola Kategori Event Ini</h3>
+        <div id="katMsg"></div>
+        <div class="grid-2">
+          <div><label for="katBidang">Bidang</label><input type="text" id="katBidang" placeholder="Produksi" /></div>
+          <div><label for="katNama">Nama Kategori</label><input type="text" id="katNama" placeholder="Genset" /></div>
+        </div>
+        <button type="button" class="btn" id="btnTambahKat">Tambah Kategori</button>
+        <div id="listKategori" style="margin-top: 12px;"></div>
+      </div>
+
+      <div class="card hidden" id="cardAdminUsers">
+        <h3>Kelola Pengguna / PIC (Admin)</h3>
+        <div id="userMsg"></div>
+        <label for="usrEmail">Email</label>
+        <input type="email" id="usrEmail" placeholder="pic.baru@konser.id" />
+        <div class="grid-2">
+          <div><label for="usrNama">Nama</label><input type="text" id="usrNama" placeholder="PIC Artis" /></div>
+          <div>
+            <label for="usrPin">PIN (4–8 digit)</label>
+            <div class="input-pass-wrap">
+              <input type="password" id="usrPin" inputmode="numeric" placeholder="Isi untuk baru/reset" />
+              <button type="button" class="btn-eye" data-toggle-pin="usrPin" aria-label="Tampilkan atau sembunyikan PIN pengguna">👁️</button>
+            </div>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div>
+            <label for="usrPeran">Peran</label>
+            <select id="usrPeran">
+              <option value="pic">PIC Bidang</option>
+              <option value="admin">Admin Kas Induk</option>
+            </select>
+          </div>
+          <div><label for="usrBidang">Bidang</label><input type="text" id="usrBidang" placeholder="Artis" /></div>
+        </div>
+        <button type="button" class="btn btn-success" id="btnSimpanUser">Simpan / Update Pengguna</button>
+        <div id="listUsers" style="margin-top: 12px;"></div>
+      </div>
+
+      <button type="button" class="btn btn-danger" id="btnLogout">Keluar dari Akun</button>
+    </section>
+  </main>
+
+  <!-- MODAL EDIT TRANSAKSI -->
+  <div id="modalEdit" class="modal-backdrop hidden">
+    <div class="card modal-box">
+      <h3>Edit Pengeluaran</h3>
+      <div id="editMsg"></div>
+      <input type="hidden" id="editId" />
+      <div class="grid-2">
+        <div><label for="editTanggal">Tanggal</label><input type="date" id="editTanggal" /></div>
+        <div>
+          <label for="editNominal">Nominal (Rp)</label>
+          <input type="text" id="editNominal" inputmode="numeric" />
+          <div class="nominal-preview" id="editNominalPreview">Terbaca: Rp 0</div>
+        </div>
+      </div>
+      <label for="editBidang">Bidang</label><select id="editBidang"></select>
+      <label for="editKategori">Kategori</label><select id="editKategori"></select>
+      <label for="editVendor">Nama Toko / Vendor (opsional)</label><input type="text" id="editVendor" />
+      <label for="editKeterangan">Keterangan</label><input type="text" id="editKeterangan" />
+      <div class="grid-2" style="margin-top: 8px;">
+        <button type="button" class="btn btn-secondary" id="btnBatalEdit">Batal</button>
+        <button type="button" class="btn btn-success" id="btnSimpanEdit">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL PROSES REIMBURS -->
+  <div id="modalReimb" class="modal-backdrop hidden">
+    <div class="card modal-box">
+      <h3 id="reimbModalTitle">Proses Reimburs (Kas Induk)</h3>
+      <div id="reimbModalSummary" class="alert alert-info hidden"></div>
+      <div id="reimbModalMsg"></div>
+      <input type="hidden" id="reimbId" />
+      <label for="reimbTgl">Tanggal Transfer Penggantian</label>
+      <input type="date" id="reimbTgl" />
+      <label for="reimbBukti">Foto Bukti Transfer (opsional — Kamera / Galeri)</label>
+      <input type="file" id="reimbBukti" accept="image/*" />
+      <img id="reimbPreview" class="preview-img hidden" alt="Bukti transfer" />
+      <div class="grid-2" style="margin-top: 8px;">
+        <button type="button" class="btn btn-secondary" id="btnBatalReimb">Batal</button>
+        <button type="button" class="btn btn-success" id="btnKonfirmReimb">Tandai Lunas</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL KELOLA ANTREAN OFFLINE -->
+  <div id="modalOfflineQueue" class="modal-backdrop hidden">
+    <div class="card modal-box">
+      <h3>Antrean Pengeluaran Offline</h3>
+      <p class="muted" style="margin-top:0;">Item gagal tidak dihapus otomatis agar foto nota dan catatan Anda tetap aman.</p>
+      <div id="offlineModalMsg"></div>
+      <div id="listOfflineQueue">Memuat antrean...</div>
+      <button type="button" class="btn btn-secondary" id="btnTutupOfflineModal">Tutup</button>
+    </div>
+  </div>
+
+  <!-- MODAL KONFIRMASI KUSTOM (GAME UI) -->
+  <div id="modalConfirm" class="modal-backdrop hidden">
+    <div class="card modal-box">
+      <h3 id="confirmTitle">Konfirmasi</h3>
+      <p id="confirmBody" style="margin: 6px 0 12px; font-size: 14px;"></p>
+      <div class="grid-2">
+        <button type="button" class="btn btn-secondary" id="btnConfirmNo">Batal</button>
+        <button type="button" class="btn btn-danger" id="btnConfirmYes">Ya, Lanjutkan</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="printArea"></div>
+
+  <nav class="bottom-nav hidden" id="bottomNav">
+    <button type="button" class="nav-btn active" data-tab="beranda">
+      <svg viewBox="0 0 24 24"><path d="M3 11L12 3l9 8v10h-6v-6H9v6H3z" fill="#fbbf24" stroke="#2c180b" stroke-width="2"/></svg>
+      <span>Beranda</span>
+    </button>
+    <button type="button" class="nav-btn" data-tab="tambah">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#4ade80" stroke="#14532d" stroke-width="2"/><path d="M12 7v10M7 12h10" stroke="#14532d" stroke-width="2.5"/></svg>
+      <span>Tambah</span>
+    </button>
+    <button type="button" class="nav-btn" data-tab="riwayat">
+      <svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2" fill="#f6e7c8" stroke="#2c180b" stroke-width="2"/><path d="M8 8h8M8 12h8M8 16h5" stroke="#6e3f1d" stroke-width="2"/></svg>
+      <span>Riwayat</span>
+    </button>
+    <button type="button" class="nav-btn" data-tab="reimburs">
+      <svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="12" rx="2" fill="#c084fc" stroke="#2c180b" stroke-width="2"/><path d="M3 12h18" stroke="#2c180b" stroke-width="2"/><circle cx="12" cy="12" r="2" fill="#fde047"/></svg>
+      <span>Reimburs</span>
+      <span id="navReimbBadge" class="nav-badge hidden">0</span>
+    </button>
+    <button type="button" class="nav-btn" data-tab="akun">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="#38bdf8" stroke="#0f172a" stroke-width="2"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" fill="#38bdf8" stroke="#0f172a" stroke-width="2"/></svg>
+      <span>Akun</span>
+    </button>
+  </nav>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+{
+  "name": "finstage-v10",
+  "version": "10.0.0",
+  "private": true,
+  "type": "module",
+  "description": "FinStage - Pencatat Keuangan Event (Cloudflare Worker + D1 + R2 + Workers AI + PWA)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "cf-typegen": "wrangler types",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:fe": "node tests/verify_v10.mjs",
+    "db:migrate:local": "wrangler d1 migrations apply finstage-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply finstage-db --remote"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.3",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.0"
+  }
+}

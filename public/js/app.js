@@ -1,0 +1,2393 @@
+import {
+  APP_CONFIG,
+  computeDashboardMetrics,
+  escapeHtml,
+  formatThousands,
+  parseNominal,
+  readStore,
+  removeStore,
+  rp,
+  todayStr,
+  writeStore
+} from './config.js';
+import { resetEventState, state } from './state.js';
+import { apiCall, setSessionExpiredHandler } from './api.js';
+import {
+  enqueueOffline,
+  getOfflineQueue,
+  processSyncBatch,
+  removeOfflineItem,
+  updateOfflineItem
+} from './offline-db.js';
+import {
+  navigateHash,
+  parseHash,
+  pushModalHistory,
+  TAB_TO_SECTION,
+  VALID_TABS
+} from './router.js';
+import {
+  createOcrGrayscaleDataUrl,
+  loadTesseractCdn,
+  parseReceiptText,
+  processReceiptImage
+} from './ocr.js';
+import {
+  buildCsvContent,
+  buildLpjPrintHtml,
+  buildXlsxBytes,
+  triggerBlobDownload
+} from './export.js';
+
+const $ = (id) => document.getElementById(id);
+
+let sharedAudioCtx = null;
+let ignoreNextPop = false;
+let confirmResolver = null;
+let cachedUsers = [];
+
+/* ==================== INISIALISASI TEMA, SUARA & SW ==================== */
+const savedTheme = readStore('finstage_theme', 'konser_theme', '');
+if (savedTheme) document.documentElement.setAttribute('data-theme', savedTheme);
+$('btnSound').textContent = state.soundOn ? '🔊' : '🔇';
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
+function playGameSfx(type) {
+  if (!state.soundOn) return;
+  try {
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (sharedAudioCtx.state === 'suspended') sharedAudioCtx.resume();
+    const ctx = sharedAudioCtx;
+    const playTone = (freq, start, dur) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + start);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime + start);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + start);
+      osc.stop(ctx.currentTime + start + dur);
+    };
+    if (type === 'coin') {
+      playTone(987, 0, 0.08);
+      playTone(1318, 0.08, 0.16);
+    } else if (type === 'clear') {
+      playTone(523, 0, 0.08);
+      playTone(659, 0.08, 0.08);
+      playTone(784, 0.16, 0.08);
+      playTone(1046, 0.24, 0.2);
+    }
+  } catch (e) {}
+}
+
+function showGameToast(msg, sfx = 'coin') {
+  playGameSfx(sfx);
+  const t = $('gameToast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  setTimeout(() => t.classList.add('hidden'), 2600);
+}
+
+function showMsg(elId, text, type = 'info') {
+  $(elId).innerHTML = text
+    ? `<div class="alert alert-${type}">${escapeHtml(text)}</div>`
+    : '';
+}
+
+/* ==================== INPUT NOMINAL FORMATTER & TOGGLE PIN ==================== */
+function bindNominalInput(inputId, previewId) {
+  const input = $(inputId);
+  const preview = $(previewId);
+  const updatePreview = () => {
+    const val = parseNominal(input.value);
+    if (preview) preview.textContent = `Terbaca: ${rp(val)}`;
+  };
+  input.addEventListener('input', () => {
+    const formatted = formatThousands(input.value);
+    input.value = formatted;
+    updatePreview();
+  });
+  updatePreview();
+}
+
+function setNominalValue(inputId, previewId, numVal) {
+  const input = $(inputId);
+  const preview = $(previewId);
+  const clean = parseNominal(numVal);
+  input.value = clean > 0 ? formatThousands(String(clean)) : '';
+  if (preview) preview.textContent = `Terbaca: ${rp(clean)}`;
+}
+
+bindNominalInput('modNominal', 'modNominalPreview');
+bindNominalInput('inpNominal', 'inpNominalPreview');
+bindNominalInput('editNominal', 'editNominalPreview');
+bindNominalInput('rabPagu', 'rabPaguPreview');
+bindNominalInput('retNominal', 'retNominalPreview');
+
+document.querySelectorAll('[data-toggle-pin]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const target = $(btn.dataset.togglePin);
+    if (!target) return;
+    const isPassword = target.type === 'password';
+    target.type = isPassword ? 'text' : 'password';
+    btn.textContent = isPassword ? '🙈' : '👁️';
+  });
+});
+
+/* ==================== MODAL & HISTORY MANAGEMENT ==================== */
+function openModal(modalId) {
+  $(modalId).classList.remove('hidden');
+  pushModalHistory(modalId);
+}
+
+function closeModal(modalId, fromPopState = false) {
+  const el = $(modalId);
+  if (el.classList.contains('hidden')) return;
+  el.classList.add('hidden');
+  if (
+    !fromPopState &&
+    typeof history !== 'undefined' &&
+    history.state &&
+    history.state.modal === modalId
+  ) {
+    ignoreNextPop = true;
+    history.back();
+    setTimeout(() => {
+      ignoreNextPop = false;
+    }, 150);
+  }
+}
+
+function showConfirmModal(
+  title,
+  message,
+  confirmLabel = 'Ya, Lanjutkan',
+  isDanger = true
+) {
+  return new Promise((resolve) => {
+    $('confirmTitle').textContent = title;
+    $('confirmBody').textContent = message;
+    const btnYes = $('btnConfirmYes');
+    const btnNo = $('btnConfirmNo');
+    btnYes.textContent = confirmLabel;
+    btnYes.className = isDanger ? 'btn btn-danger' : 'btn btn-success';
+
+    confirmResolver = (ans, fromPopState = false) => {
+      closeModal('modalConfirm', fromPopState);
+      btnYes.onclick = null;
+      btnNo.onclick = null;
+      confirmResolver = null;
+      resolve(ans);
+    };
+
+    btnYes.onclick = () => confirmResolver && confirmResolver(true, false);
+    btnNo.onclick = () => confirmResolver && confirmResolver(false, false);
+    openModal('modalConfirm');
+  });
+}
+
+$('btnSound').addEventListener('click', () => {
+  state.soundOn = !state.soundOn;
+  writeStore('finstage_sound', state.soundOn ? 'on' : 'off');
+  $('btnSound').textContent = state.soundOn ? '🔊' : '🔇';
+  if (state.soundOn) playGameSfx('coin');
+});
+
+/* ==================== SESSION EXPIRED HANDLER ==================== */
+setSessionExpiredHandler(() => {
+  showLoginView('Sesi habis atau kedaluwarsa. Silakan masuk ulang.', 'warn');
+  navigateHash({ view: 'login' }, { replace: true });
+});
+
+function showLoginView(msg = '', msgType = 'info') {
+  $('topbar').classList.add('hidden');
+  $('bottomNav').classList.add('hidden');
+  $('viewEvents').classList.add('hidden');
+  $('eventLockedBanner').classList.add('hidden');
+  Object.values(TAB_TO_SECTION).forEach((sec) => $(sec).classList.add('hidden'));
+  $('viewLogin').classList.remove('hidden');
+  $('loginApiUrl').value = state.apiUrl.includes('PASTE_URL_') ? '' : state.apiUrl;
+  if (APP_CONFIG.defaultApiUrl.includes('PASTE_URL_')) {
+    $('apiConfigWrap').classList.remove('hidden');
+  }
+  if (state.email && !$('loginEmail').value) {
+    $('loginEmail').value = state.email;
+  }
+  showMsg('loginMsg', msg, msgType);
+}
+
+$('btnToggleApiConfig').addEventListener('click', () => {
+  const wrap = $('apiConfigWrap');
+  wrap.classList.toggle('hidden');
+  if (!wrap.classList.contains('hidden')) {
+    $('loginApiUrl').value = state.apiUrl.includes('PASTE_URL_') ? '' : state.apiUrl;
+    $('loginApiUrl').focus();
+  }
+});
+
+/* ==================== ANTREAN OFFLINE & MODAL KELOLA ==================== */
+async function updateOfflineBanner() {
+  try {
+    const items = await getOfflineQueue(state.email || null);
+    if (!items.length) {
+      $('offlineBanner').classList.add('hidden');
+      return;
+    }
+    const pendingCount = items.filter((i) => i.status !== 'failed').length;
+    const failedCount = items.filter((i) => i.status === 'failed').length;
+
+    const parts = [];
+    if (pendingCount > 0) parts.push(`${pendingCount} menunggu sinkronisasi`);
+    if (failedCount > 0) parts.push(`${failedCount} gagal (perlu dicek)`);
+
+    $('offlineText').textContent = parts.join(' • ') + '.';
+    $('btnSyncOffline').classList.toggle('hidden', pendingCount === 0);
+    $('offlineBanner').classList.remove('hidden');
+  } catch (e) {
+    console.warn('updateOfflineBanner error:', e);
+  }
+}
+
+async function renderOfflineQueueModal() {
+  showMsg('offlineModalMsg', '', 'info');
+  try {
+    const items = await getOfflineQueue(state.email || null);
+    if (!items.length) {
+      $('listOfflineQueue').innerHTML =
+        '<span class="muted">Tidak ada transaksi di antrean offline.</span>';
+      return;
+    }
+    $('listOfflineQueue').innerHTML = items
+      .map((item) => {
+        const p = item.payload || {};
+        const isFailed = item.status === 'failed';
+        const pill = isFailed
+          ? '<span class="pill pill-err">GAGAL</span>'
+          : '<span class="pill pill-warn">MENUNGGU</span>';
+        const errInfo =
+          isFailed && item.lastError
+            ? `<div class="alert alert-danger" style="margin:6px 0; padding:6px 8px; font-size:12px;">${escapeHtml(item.lastError)}</div>`
+            : '';
+        return `
+          <div class="list-item">
+            <div class="row-between">
+              <div>
+                <strong>${escapeHtml(p.vendor || p.kategori || 'Pengeluaran')}</strong>
+                <div class="muted">${escapeHtml(item.event_name || item.event_id || p.event_id || '-')} • ${escapeHtml(p.tanggal || '-')}</div>
+              </div>
+              <strong>${rp(p.nominal)}</strong>
+            </div>
+            <div class="muted" style="margin:4px 0;">${escapeHtml(p.bidang || '-')} / ${escapeHtml(p.kategori || '-')} • ${escapeHtml(p.keterangan || '-')}</div>
+            ${errInfo}
+            <div class="row-between" style="align-items:center; margin-top:6px; flex-wrap:wrap;">
+              ${pill}
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-success btn-sm btn-off-retry" data-qid="${item.qid}">Coba Ulang</button>
+                <button type="button" class="btn btn-secondary btn-sm btn-off-load" data-qid="${item.qid}">Muat ke Form</button>
+                <button type="button" class="btn btn-danger btn-sm btn-off-del" data-qid="${item.qid}">Hapus</button>
+              </div>
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    $('listOfflineQueue')
+      .querySelectorAll('.btn-off-retry')
+      .forEach((b) =>
+        b.addEventListener('click', async () => {
+          const qid = Number(b.dataset.qid);
+          const all = await getOfflineQueue(state.email || null);
+          const target = all.find((x) => x.qid === qid);
+          if (!target) return;
+          await updateOfflineItem({ ...target, status: 'pending', lastError: '' });
+          await updateOfflineBanner();
+          await renderOfflineQueueModal();
+          if (navigator.onLine) {
+            await syncOfflineQueue();
+            await renderOfflineQueueModal();
+          } else {
+            showMsg('offlineModalMsg', 'Status diubah ke Menunggu. Akan disinkronkan saat sinyal kembali.', 'info');
+          }
+        })
+      );
+
+    $('listOfflineQueue')
+      .querySelectorAll('.btn-off-load')
+      .forEach((b) =>
+        b.addEventListener('click', async () => {
+          const qid = Number(b.dataset.qid);
+          const all = await getOfflineQueue(state.email || null);
+          const target = all.find((x) => x.qid === qid);
+          if (!target || !target.payload) return;
+          const p = target.payload;
+
+          if (p.event_id && p.event_id !== state.eventId) {
+            const ev = state.events.find((e) => e.event_id === p.event_id);
+            if (ev) {
+              selectEvent(ev.event_id, ev.nama_event, 'tambah');
+            }
+          }
+
+          await removeOfflineItem(qid);
+          await updateOfflineBanner();
+          const willSwitchTab = state.activeTab !== 'tambah';
+          closeModal('modalOfflineQueue', willSwitchTab);
+          if (willSwitchTab) switchTab('tambah', false);
+
+          $('inpTanggal').value = p.tanggal || todayStr();
+          setNominalValue('inpNominal', 'inpNominalPreview', p.nominal);
+          if ([...$('inpBidang').options].some((o) => o.value === p.bidang)) {
+            $('inpBidang').value = p.bidang;
+            populateKategoriDropdown('inpBidang', 'inpKategori');
+          }
+          if ([...$('inpKategori').options].some((o) => o.value === p.kategori)) {
+            $('inpKategori').value = p.kategori;
+          }
+          $('inpVendor').value = p.vendor || '';
+          $('inpKeterangan').value = p.keterangan || '';
+          if ([...$('inpDibayar').options].some((o) => o.value === p.dibayar_dari)) {
+            $('inpDibayar').value = p.dibayar_dari;
+          }
+          if (p.notaBase64) {
+            state.notaBase64 = p.notaBase64;
+            $('previewNota').src = p.notaBase64;
+            $('previewNota').classList.remove('hidden');
+            $('wrapHapusFoto').classList.remove('hidden');
+          }
+          showMsg('addMsg', 'Data antrean dimuat ke form. Silakan perbaiki lalu simpan ulang.', 'info');
+        })
+      );
+
+    $('listOfflineQueue')
+      .querySelectorAll('.btn-off-del')
+      .forEach((b) =>
+        b.addEventListener('click', async () => {
+          const qid = Number(b.dataset.qid);
+          const ok = await showConfirmModal(
+            'Hapus Antrean Offline',
+            'Yakin menghapus item antrean ini secara permanen?',
+            'Ya, Hapus',
+            true
+          );
+          if (!ok) return;
+          await removeOfflineItem(qid);
+          await updateOfflineBanner();
+          await renderOfflineQueueModal();
+        })
+      );
+  } catch (err) {
+    showMsg('offlineModalMsg', err.message, 'danger');
+  }
+}
+
+$('btnOpenOfflineQueue').addEventListener('click', async () => {
+  openModal('modalOfflineQueue');
+  await renderOfflineQueueModal();
+});
+$('btnTutupOfflineModal').addEventListener('click', () => closeModal('modalOfflineQueue'));
+
+async function syncOfflineQueue() {
+  if (!navigator.onLine || !state.token) return;
+  const items = await getOfflineQueue(state.email || null);
+  const pendingItems = items.filter((i) => i.status !== 'failed');
+  if (!pendingItems.length) {
+    await updateOfflineBanner();
+    return;
+  }
+
+  $('btnSyncOffline').disabled = true;
+  $('btnSyncOffline').textContent = 'Sync...';
+
+  const result = await processSyncBatch(pendingItems, {
+    sendFn: (payload) => apiCall('addExpense', { ...payload, allow_duplicate: true }),
+    updateFn: updateOfflineItem,
+    removeFn: removeOfflineItem
+  });
+
+  $('btnSyncOffline').disabled = false;
+  $('btnSyncOffline').textContent = 'Sinkronkan';
+  await updateOfflineBanner();
+
+  if (result.synced > 0 && state.eventId) {
+    showGameToast(`SYNC CLEAR! ${result.synced} TRANSAKSI TERSINKRON!`, 'clear');
+    refreshBootstrap();
+  }
+  if (result.failed > 0) {
+    showGameToast(`${result.failed} item gagal validasi. Klik "Kelola" untuk cek.`, 'coin');
+  }
+}
+
+$('btnSyncOffline').addEventListener('click', syncOfflineQueue);
+window.addEventListener('online', syncOfflineQueue);
+
+/* ==================== LOGIN & PILIH EVENT ==================== */
+function readCachedJson(key, fallback = null) {
+  try {
+    const raw = readStore(key, '', '');
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+function enterFromRouteOrSaved(initialRoute, shouldFetch = true) {
+  if (initialRoute.view === 'event') {
+    const matched = state.events.find((e) => e.event_id === initialRoute.eventId);
+    if (matched) {
+      selectEvent(matched.event_id, matched.nama_event, initialRoute.tab, true, shouldFetch);
+      return true;
+    }
+  } else if (initialRoute.view === 'events') {
+    showEventSelector(true);
+    return true;
+  } else if (state.eventId) {
+    const matched = state.events.find((e) => e.event_id === state.eventId);
+    if (matched) {
+      selectEvent(matched.event_id, matched.nama_event, 'beranda', true, shouldFetch);
+      return true;
+    }
+  }
+  return false;
+}
+
+async function initApp() {
+  const initialRoute = parseHash(window.location.hash);
+
+  if (APP_CONFIG.defaultApiUrl.includes('PASTE_URL_')) {
+    $('apiConfigWrap').classList.remove('hidden');
+    $('loginApiUrl').value = state.apiUrl.includes('PASTE_URL_') ? '' : state.apiUrl;
+  }
+
+  if (state.email && state.token && !state.apiUrl.includes('PASTE_URL_')) {
+    try {
+      const evRes = await apiCall('getEvents');
+      if (evRes.user) state.user = evRes.user;
+      state.events = evRes.events || [];
+      writeStore('finstage_last_user', JSON.stringify(state.user));
+      writeStore('finstage_last_events', JSON.stringify(state.events));
+
+      if (enterFromRouteOrSaved(initialRoute, true)) return;
+      showEventSelector(true);
+      return;
+    } catch (err) {
+      if (err.isTransient) {
+        const cachedUser = readCachedJson('finstage_last_user');
+        const cachedEvents = readCachedJson('finstage_last_events', []);
+        if (cachedUser) {
+          state.user = cachedUser;
+          state.events = cachedEvents;
+          if (enterFromRouteOrSaved(initialRoute, false)) {
+            const cachedBoot = readCachedJson(`finstage_last_boot_${state.eventId}`);
+            if (cachedBoot) applyBootstrap(cachedBoot);
+            showGameToast('Mode Offline: memakai data tersimpan terakhir.', 'coin');
+            return;
+          }
+          showEventSelector(true);
+          return;
+        }
+      } else {
+        removeStore('finstage_token');
+        removeStore('konser_token');
+        state.token = '';
+      }
+    }
+  } else {
+    if (initialRoute.view === 'event' || initialRoute.view === 'events') {
+      state.pendingRoute = initialRoute;
+    }
+  }
+
+  showLoginView();
+  navigateHash({ view: 'login' }, { replace: true });
+}
+
+$('formLogin').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = $('loginEmail').value.trim();
+  const pin = $('loginPin').value.trim();
+  const url = $('loginApiUrl').value.trim() || APP_CONFIG.defaultApiUrl;
+
+  try {
+    $('btnLogin').disabled = true;
+    showMsg('loginMsg', 'Memeriksa akun...', 'info');
+    state.email = email;
+    state.apiUrl = url;
+
+    const res = await apiCall('login', { pin });
+    state.token = res.token;
+    state.user = res.user;
+    state.events = res.events || [];
+
+    writeStore('finstage_email', email);
+    writeStore('finstage_token', res.token);
+    writeStore('finstage_api_url', url);
+    writeStore('finstage_last_user', JSON.stringify(res.user));
+    writeStore('finstage_last_events', JSON.stringify(state.events));
+    playGameSfx('coin');
+
+    const pending = state.pendingRoute;
+    state.pendingRoute = null;
+    if (pending && pending.view === 'event') {
+      const matched = state.events.find((ev) => ev.event_id === pending.eventId);
+      if (matched) {
+        selectEvent(matched.event_id, matched.nama_event, pending.tab, true);
+        return;
+      }
+    }
+    showEventSelector(false);
+  } catch (err) {
+    showMsg('loginMsg', err.message, 'danger');
+  } finally {
+    $('btnLogin').disabled = false;
+  }
+});
+
+function renderEventSelectorList() {
+  const isAdmin = state.user && state.user.peran === 'admin';
+  if (state.user) {
+    $('eventsUserInfo').textContent = `${state.user.nama} • ${String(state.user.peran || 'pic').toUpperCase()} (${state.user.bidang})`;
+    $('cardNewEvent').classList.toggle('hidden', !isAdmin);
+  }
+  $('evtTanggal').value = todayStr();
+
+  $('eventList').innerHTML = state.events.length
+    ? state.events
+        .map((ev, idx) => {
+          const isLocked = String(ev.status || '').toLowerCase() === 'selesai';
+          const statusPill = isLocked
+            ? '<span class="pill pill-warn">SELESAI (TERKUNCI)</span>'
+            : '<span class="pill pill-ok">AKTIF</span>';
+          const lockBtn = isAdmin
+            ? `<button type="button" class="btn btn-secondary btn-sm btn-toggle-event-status" data-idx="${idx}" data-next="${isLocked ? 'aktif' : 'selesai'}">${isLocked ? 'Buka Kunci' : 'Kunci LPJ'}</button>`
+            : '';
+          return `
+          <div class="list-item row-between" style="align-items:center; flex-wrap:wrap;">
+            <div>
+              <strong>${escapeHtml(ev.nama_event)}</strong>
+              <div class="muted" style="margin-top:2px;">${escapeHtml(ev.tanggal_event)} • ${statusPill}</div>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              ${lockBtn}
+              <button type="button" class="btn btn-sm btn-pick-event" data-idx="${idx}">Mainkan</button>
+            </div>
+          </div>`;
+        })
+        .join('')
+    : '<span class="muted">Belum ada event tersedia. Hubungi Admin jika Anda belum memiliki event.</span>';
+
+  $('eventList').querySelectorAll('.btn-pick-event').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ev = state.events[Number(btn.dataset.idx)];
+      if (ev) selectEvent(ev.event_id, ev.nama_event, 'beranda', false);
+    });
+  });
+
+  $('eventList').querySelectorAll('.btn-toggle-event-status').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const ev = state.events[Number(btn.dataset.idx)];
+      const nextStatus = btn.dataset.next;
+      if (!ev) return;
+      const isLocking = nextStatus === 'selesai';
+      const ok = await showConfirmModal(
+        isLocking ? 'Kunci LPJ Event' : 'Buka Kunci Event',
+        isLocking
+          ? `Kunci event "${ev.nama_event}"? Setelah dikunci, tidak ada data yang dapat ditambah, diubah, atau dihapus.`
+          : `Buka kembali kunci event "${ev.nama_event}" agar transaksi dapat diedit?`,
+        isLocking ? 'Ya, Kunci Event' : 'Ya, Buka Kunci',
+        isLocking
+      );
+      if (!ok) return;
+      try {
+        btn.disabled = true;
+        await apiCall('setEventStatus', { event_id: ev.event_id, status: nextStatus });
+        ev.status = nextStatus;
+        writeStore('finstage_last_events', JSON.stringify(state.events));
+        renderEventSelectorList();
+        showGameToast(isLocking ? 'EVENT DIKUNCI!' : 'KUNCI EVENT DIBUKA!', 'coin');
+      } catch (err) {
+        showMsg('newEventMsg', err.message, 'danger');
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+function showEventSelector(replaceRoute = false) {
+  $('viewLogin').classList.add('hidden');
+  $('eventLockedBanner').classList.add('hidden');
+  Object.values(TAB_TO_SECTION).forEach((id) => $(id).classList.add('hidden'));
+  $('bottomNav').classList.add('hidden');
+  $('topbar').classList.remove('hidden');
+  $('hudResourceBar').classList.add('hidden');
+  $('btnRefresh').classList.add('hidden');
+  $('viewEvents').classList.remove('hidden');
+
+  renderEventSelectorList();
+  updateOfflineBanner();
+  navigateHash({ view: 'events' }, { replace: replaceRoute });
+}
+
+$('btnRefreshEvents').addEventListener('click', async () => {
+  try {
+    $('btnRefreshEvents').disabled = true;
+    const evRes = await apiCall('getEvents');
+    if (evRes.user) state.user = evRes.user;
+    state.events = evRes.events || [];
+    renderEventSelectorList();
+    showGameToast('DAFTAR EVENT DIPERBARUI!', 'coin');
+  } catch (err) {
+    showMsg('newEventMsg', err.message, 'danger');
+  } finally {
+    $('btnRefreshEvents').disabled = false;
+  }
+});
+
+$('btnSwitchEvent').addEventListener('click', () => showEventSelector(false));
+
+$('btnBuatEvent').addEventListener('click', async () => {
+  try {
+    $('btnBuatEvent').disabled = true;
+    const res = await apiCall('createEvent', {
+      nama_event: $('evtNama').value.trim(),
+      tanggal_event: $('evtTanggal').value
+    });
+    $('evtNama').value = '';
+    state.events.unshift(res.event);
+    renderEventSelectorList();
+    showMsg('newEventMsg', 'Event baru siap dimainkan!', 'success');
+  } catch (err) {
+    showMsg('newEventMsg', err.message, 'danger');
+  } finally {
+    $('btnBuatEvent').disabled = false;
+  }
+});
+
+function showLoadingSkeletons() {
+  $('listBreakdown').innerHTML =
+    '<div class="skeleton"></div><div class="skeleton" style="width:75%;"></div>';
+  $('listRiwayat').innerHTML =
+    '<div class="loading-note">Memuat data transaksi event...</div>';
+  $('listReimburs').innerHTML =
+    '<div class="loading-note">Memuat data reimburs...</div>';
+  $('valSisaUtama').textContent = '...';
+  $('valDanaMasuk').textContent = '...';
+  $('valTerpakai').textContent = '...';
+  $('valBelumReimb').textContent = '...';
+}
+
+function selectEvent(
+  eventId,
+  eventName,
+  initialTab = 'beranda',
+  replaceRoute = false,
+  shouldFetch = true
+) {
+  resetEventState();
+  $('eventLockedBanner').classList.add('hidden');
+  state.eventId = eventId;
+  state.eventName = eventName;
+  writeStore('finstage_event_id', eventId);
+  writeStore('finstage_event_name', eventName);
+
+  showLoadingSkeletons();
+  enterEventApp(shouldFetch, initialTab, replaceRoute);
+}
+
+function enterEventApp(shouldFetch, initialTab = 'beranda', replaceRoute = false) {
+  $('viewLogin').classList.add('hidden');
+  $('viewEvents').classList.add('hidden');
+  $('topbar').classList.remove('hidden');
+  $('hudResourceBar').classList.remove('hidden');
+  $('btnRefresh').classList.remove('hidden');
+  $('bottomNav').classList.remove('hidden');
+
+  $('btnSwitchEvent').textContent = state.eventName ? state.eventName.slice(0, 14) : 'Event';
+  $('lblEventAktif').textContent = `Event: ${state.eventName || state.eventId}`;
+
+  const isAdmin = state.user && state.user.peran === 'admin';
+  $('heroName').textContent = `${state.user.nama} (${isAdmin ? 'Admin' : 'PIC ' + state.user.bidang})`;
+  $('heroSub').textContent = `${APP_CONFIG.appName} • ${APP_CONFIG.poweredBy}`;
+  $('accNama').textContent = state.user.nama;
+  $('accEmail').textContent = state.user.email;
+  $('accInfo').textContent = `Peran: ${String(state.user.peran || 'pic').toUpperCase()} | Bidang: ${state.user.bidang}`;
+
+  $('cardAdminModal').classList.toggle('hidden', !isAdmin);
+  $('cardAdminHistory').classList.toggle('hidden', !isAdmin);
+  $('cardPicWallets').classList.toggle('hidden', !isAdmin);
+  $('cardPicAlokasi').classList.toggle('hidden', isAdmin);
+  $('boxKasInduk').classList.toggle('hidden', !isAdmin);
+  $('boxSisaBersih').classList.toggle('hidden', !isAdmin);
+  $('cardAdminUsers').classList.toggle('hidden', !isAdmin);
+  $('filterBidang').classList.toggle('hidden', !isAdmin);
+  $('cardAdminAudit').classList.toggle('hidden', !isAdmin);
+  $('wrapAdminRabForm').classList.toggle('hidden', !isAdmin);
+  $('wrapRetBidang').classList.toggle('hidden', !isAdmin);
+  $('cardReimbSummaryByKru').classList.toggle('hidden', !isAdmin);
+
+  $('inpBankNama').value = (state.user && state.user.bank_nama) || '';
+  $('inpBankRekening').value = (state.user && state.user.bank_rekening) || '';
+  $('inpBankAtasNama').value = (state.user && (state.user.bank_atas_nama || state.user.nama)) || '';
+  showMsg('bankMsg', '', 'info');
+  showMsg('retMsg', '', 'info');
+  showMsg('rabMsg', '', 'info');
+
+  $('inpDibayar').innerHTML = isAdmin
+    ? `<option value="Kas Induk">Kas Induk</option><option value="Kas PIC">Kas PIC</option><option value="Pribadi">Dana Pribadi (Reimburs ke Kas Induk)</option>`
+    : `<option value="Kas PIC">Kas PIC</option><option value="Pribadi">Dana Pribadi (Reimburs ke Kas Induk)</option>`;
+
+  $('katBidang').value = isAdmin ? '' : state.user.bidang;
+  $('katBidang').disabled = !isAdmin;
+  $('inpTanggal').value = todayStr();
+  $('modTanggal').value = todayStr();
+  $('retTanggal').value = todayStr();
+  $('retBidang').value = isAdmin ? '' : ((state.user && state.user.bidang) || '');
+  $('retBukti').value = '';
+  $('retPreview').src = '';
+  $('retPreview').classList.add('hidden');
+  state.returnBuktiBase64 = '';
+  state.auditLogs = [];
+  if ($('listAuditLogs')) {
+    $('listAuditLogs').innerHTML = '<span class="muted">Memuat jejak audit...</span>';
+  }
+  syncUsrBidangField();
+
+  activateTabUI(initialTab);
+  navigateHash({ view: 'event', eventId: state.eventId, tab: initialTab }, { replace: replaceRoute });
+  updateOfflineBanner();
+  if (shouldFetch) refreshBootstrap();
+  if (isAdmin) {
+    loadUsersList();
+    loadAuditLogs();
+  }
+}
+
+async function performLogout() {
+  let showedConfirm = false;
+  try {
+    const queued = await getOfflineQueue(state.email || null);
+    if (queued.length > 0) {
+      showedConfirm = true;
+      const ok = await showConfirmModal(
+        'Masih Ada Antrean Offline',
+        `Anda memiliki ${queued.length} transaksi yang belum disinkronkan di perangkat ini. Data tersebut tetap aman untuk akun Anda saat login ulang, namun tidak akan muncul di akun lain. Tetap keluar sekarang?`,
+        'Ya, Keluar',
+        true
+      );
+      if (!ok) return;
+    }
+  } catch (e) {}
+
+  if (showedConfirm) {
+    await new Promise((r) => setTimeout(r, 40));
+  }
+
+  try {
+    await apiCall('logout');
+  } catch (e) {}
+
+  const oldEventId = state.eventId;
+  removeStore('finstage_token');
+  removeStore('konser_token');
+  removeStore('finstage_event_id');
+  removeStore('finstage_event_name');
+  removeStore('finstage_last_user');
+  removeStore('finstage_last_events');
+  if (oldEventId) removeStore(`finstage_last_boot_${oldEventId}`);
+
+  state.token = '';
+  state.user = null;
+  state.eventId = '';
+  state.eventName = '';
+  state.events = [];
+  resetEventState();
+  showLoginView('Anda telah keluar dari akun.', 'info');
+  navigateHash({ view: 'login' }, { replace: true });
+}
+
+$('btnLogout').addEventListener('click', performLogout);
+$('btnEventsLogout').addEventListener('click', performLogout);
+
+/* ==================== NAVIGASI TAB & BACK ANDROID ==================== */
+function activateTabUI(tabName) {
+  const validTab = VALID_TABS.includes(tabName) ? tabName : 'beranda';
+  state.activeTab = validTab;
+  const targetSection = TAB_TO_SECTION[validTab];
+  Object.values(TAB_TO_SECTION).forEach((secId) => {
+    $(secId).classList.toggle('hidden', secId !== targetSection);
+  });
+  document.querySelectorAll('.nav-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === validTab);
+  });
+}
+
+function switchTab(tabName, pushHist = true) {
+  const validTab = VALID_TABS.includes(tabName) ? tabName : 'beranda';
+  if (state.activeTab === validTab) return;
+  activateTabUI(validTab);
+  if (state.eventId) {
+    navigateHash(
+      { view: 'event', eventId: state.eventId, tab: validTab },
+      { replace: !pushHist }
+    );
+  }
+}
+
+document.querySelectorAll('.nav-btn').forEach((btn) => {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab, true));
+});
+
+function handleRouteFromUrl() {
+  const route = parseHash(window.location.hash);
+  if (!state.token || !state.user) {
+    showLoginView();
+    return;
+  }
+  if (route.view === 'events' || route.view === 'login' || route.view === 'root') {
+    showEventSelector(true);
+    return;
+  }
+  if (route.view === 'event') {
+    if (route.eventId === state.eventId && !$('bottomNav').classList.contains('hidden')) {
+      activateTabUI(route.tab);
+      return;
+    }
+    const matched = state.events.find((e) => e.event_id === route.eventId);
+    if (matched) {
+      selectEvent(matched.event_id, matched.nama_event, route.tab, true);
+    } else {
+      showEventSelector(true);
+    }
+  }
+}
+
+window.addEventListener('popstate', () => {
+  if (ignoreNextPop) {
+    ignoreNextPop = false;
+    return;
+  }
+  if (!$('modalConfirm').classList.contains('hidden')) {
+    if (confirmResolver) confirmResolver(false, true);
+    else closeModal('modalConfirm', true);
+    return;
+  }
+  if (!$('modalOfflineQueue').classList.contains('hidden')) {
+    closeModal('modalOfflineQueue', true);
+    return;
+  }
+  if (!$('modalEdit').classList.contains('hidden')) {
+    closeModal('modalEdit', true);
+    return;
+  }
+  if (!$('modalReimb').classList.contains('hidden')) {
+    closeModal('modalReimb', true);
+    return;
+  }
+  handleRouteFromUrl();
+});
+
+window.addEventListener('hashchange', () => {
+  if (ignoreNextPop) return;
+  handleRouteFromUrl();
+});
+
+/* ==================== DASHBOARD & BOOTSTRAP ==================== */
+$('btnRefresh').addEventListener('click', async () => {
+  $('btnRefresh').disabled = true;
+  $('btnRefresh').textContent = '...';
+  await refreshBootstrap();
+  if (state.user && state.user.peran === 'admin') await loadUsersList();
+  $('btnRefresh').textContent = '↻';
+  $('btnRefresh').disabled = false;
+  showGameToast('DATA DIPERBARUI!', 'coin');
+});
+
+async function refreshBootstrap() {
+  if (!state.eventId) return;
+  try {
+    const boot = await apiCall('getBootstrap');
+    if (state.eventId) {
+      try {
+        writeStore(`finstage_last_boot_${state.eventId}`, JSON.stringify(boot));
+      } catch (storageErr) {}
+    }
+    applyBootstrap(boot);
+  } catch (err) {
+    $('listBreakdown').innerHTML = `<span style="color:#ef4444">${escapeHtml(err.message)}</span>`;
+    $('listRiwayat').innerHTML = `<span style="color:#ef4444">${escapeHtml(err.message)}</span>`;
+  }
+}
+
+function applyBootstrap(boot) {
+  if (boot.user) {
+    state.user = boot.user;
+    if (
+      document.activeElement !== $('inpBankNama') &&
+      document.activeElement !== $('inpBankRekening') &&
+      document.activeElement !== $('inpBankAtasNama')
+    ) {
+      $('inpBankNama').value = boot.user.bank_nama || '';
+      $('inpBankRekening').value = boot.user.bank_rekening || '';
+      $('inpBankAtasNama').value = boot.user.bank_atas_nama || boot.user.nama || '';
+    }
+  }
+  state.userBanks = boot.userBanks || {};
+  state.dashboard = boot.dashboard;
+  state.categories = boot.categories || [];
+  state.expenses = boot.expenses || [];
+  const pendingSet = new Set(
+    state.expenses
+      .filter((e) => e.dibayar_dari === 'Pribadi' && e.reimburs === 'Belum')
+      .map((e) => e.id)
+  );
+  state.selectedReimbIds = (state.selectedReimbIds || []).filter((id) => pendingSet.has(id));
+  renderDashboard(boot.dashboard);
+  updateHeroXp();
+  populateBidangDropdown();
+  renderCategoriesList();
+  renderRiwayat();
+  renderReimburs();
+}
+
+function updateHeroXp() {
+  const userEmail = String((state.user && state.user.email) || state.email || '').toLowerCase();
+  const myExpenses = state.expenses.filter((e) => {
+    const oleh = String(e.oleh || '').toLowerCase();
+    return !oleh || (userEmail && oleh.includes(userEmail));
+  });
+  const xp = myExpenses.reduce((sum, e) => sum + 10 + (e.nota_url ? 15 : 0), 0);
+
+  let rank = 'ROOKIE CREW';
+  if (xp >= 400) rank = 'FINSTAGE LEGEND';
+  else if (xp >= 200) rank = 'TREASURY KNIGHT';
+  else if (xp >= 75) rank = 'STAGE OFFICER';
+
+  $('rankBadge').textContent = rank;
+  $('xpText').textContent = `${xp} XP`;
+  $('xpBar').style.width =
+    xp >= 400 ? '100%' : `${Math.min(100, Math.max(10, (xp % 200) / 2))}%`;
+}
+
+function renderAdminHistory(d) {
+  const modals = Array.isArray(d.daftarModal) ? d.daftarModal : [];
+  const aloks = Array.isArray(d.daftarAlokasi) ? d.daftarAlokasi : [];
+  const isLocked = d.eventStatus === 'selesai';
+  const combined = [
+    ...modals.map((m) => ({
+      id: m.id || '',
+      kind: 'MODAL',
+      tanggal: String(m.tanggal || '').slice(0, 10),
+      judul: m.sumber || 'Modal Masuk',
+      catatan: m.catatan || '',
+      nominal: Number(m.nominal || 0)
+    })),
+    ...aloks.map((a) => ({
+      id: a.id || '',
+      kind: 'ALOKASI',
+      tanggal: String(a.tanggal || '').slice(0, 10),
+      judul: `Alokasi ke ${a.bidang || '-'}`,
+      catatan: a.catatan || '',
+      nominal: Number(a.nominal || 0)
+    }))
+  ].sort((a, b) => (b.tanggal || '').localeCompare(a.tanggal || ''));
+
+  $('listAdminHistory').innerHTML = combined.length
+    ? combined
+        .slice(0, 20)
+        .map((item) => {
+          const delBtn =
+            item.id && !isLocked
+              ? `<button type="button" class="btn btn-danger btn-sm btn-del-admin-hist" data-kind="${item.kind}" data-id="${escapeHtml(item.id)}" data-title="${escapeHtml(item.judul)}" data-nom="${item.nominal}">Hapus</button>`
+              : '';
+          return `
+          <div class="list-item row-between" style="align-items:center; flex-wrap:wrap;">
+            <div>
+              <span class="pill ${item.kind === 'MODAL' ? 'pill-ok' : 'pill-kas'}">${item.kind === 'MODAL' ? 'MODAL MASUK' : 'ALOKASI PIC'}</span>
+              <strong style="margin-left:4px;">${escapeHtml(item.judul)}</strong>
+              <div class="muted">${escapeHtml(item.tanggal)}${item.catatan ? ' • ' + escapeHtml(item.catatan) : ''}</div>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <strong class="${item.kind === 'MODAL' ? 'alok-plus' : ''}">${item.kind === 'MODAL' ? '+' : ''}${rp(item.nominal)}</strong>
+              ${delBtn}
+            </div>
+          </div>`;
+        })
+        .join('')
+    : '<span class="muted">Belum ada catatan modal atau alokasi pada event ini.</span>';
+
+  $('listAdminHistory').querySelectorAll('.btn-del-admin-hist').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const kind = btn.dataset.kind;
+      const id = btn.dataset.id;
+      const title = btn.dataset.title;
+      const nom = Number(btn.dataset.nom || 0);
+      const isModal = kind === 'MODAL';
+      const ok = await showConfirmModal(
+        isModal ? 'Hapus Modal Masuk' : 'Hapus Alokasi PIC',
+        `Hapus catatan "${title}" sebesar ${rp(nom)}? Saldo kas akan dihitung ulang.`,
+        'Ya, Hapus',
+        true
+      );
+      if (!ok) return;
+      try {
+        btn.disabled = true;
+        await apiCall(isModal ? 'deleteModal' : 'deleteAlokasi', { id });
+        showGameToast(isModal ? 'MODAL DIHAPUS!' : 'ALOKASI DIHAPUS!', 'coin');
+        refreshBootstrap();
+      } catch (err) {
+        showMsg('modalMsg', err.message, 'danger');
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+function renderDashboard(d) {
+  if (!d) return;
+  $('eventLockedBanner').classList.toggle('hidden', d.eventStatus !== 'selesai');
+  const m = computeDashboardMetrics(d);
+
+  const pb = $('progBar');
+  pb.style.width = `${m.persenTersisa}%`;
+  pb.classList.remove('mid', 'low');
+  if (m.peringatanKritis) pb.classList.add('low');
+  else if (m.persen >= 50) pb.classList.add('mid');
+
+  $('warningSaldo').classList.toggle('hidden', !m.peringatanKritis);
+
+  if (m.isAdmin) {
+    $('valPersen').textContent = `HP Anggaran Bersih: ${m.persenTersisa}% tersisa (${m.persen}% komitmen terpakai)`;
+    $('judulRingkasan').textContent = 'Peti Kas Induk & Event';
+    $('lblSisaUtama').textContent = 'Sisa Kas Fisik Event';
+    $('valSisaUtama').textContent = rp(m.sisaFisik);
+    $('lblDanaMasuk').textContent = 'Total Modal Event';
+    $('valDanaMasuk').textContent = rp(m.totalModal);
+    $('lblTerpakai').textContent = 'Total Belanja Riil';
+    $('valTerpakai').textContent = rp(m.totalBelanjaRiil);
+    $('valKasInduk').textContent = rp(m.sisaKasInduk);
+    $('valBelumReimb').textContent = rp(m.belumReimburs);
+    $('boxDisetorBalik').classList.toggle('hidden', m.totalSetorBalik <= 0);
+    $('valDisetorBalik').textContent = rp(m.totalSetorBalik);
+
+    $('valSisaBersih').textContent = rp(m.sisaBersih);
+    $('boxSisaBersih').classList.toggle('net-danger', m.sisaBersih < 0);
+
+    $('hudSisa').textContent = rp(m.sisaBersih);
+    $('hudModal').textContent = rp(m.totalModal);
+    $('hudReimb').textContent = rp(m.belumReimburs);
+
+    const sortedPic = (d.picWallets || []).slice().sort((a, b) => b.sisa - a.sisa);
+    $('listPicWallets').innerHTML = sortedPic.length
+      ? sortedPic
+          .map((w, idx) => {
+            const cls = idx === 0 ? 'rank-1' : idx === 1 ? 'rank-2' : idx === 2 ? 'rank-3' : 'rank-n';
+            const retTxt = w.disetorBalik ? ` • Setor Balik: ${rp(w.disetorBalik)}` : '';
+            return `
+            <div class="list-item" style="display:flex; gap:10px; align-items:center;">
+              <span class="rank-badge ${cls}">${idx + 1}</span>
+              <div style="flex:1;">
+                <div class="row-between"><strong>${escapeHtml(w.bidang)}</strong><strong>Sisa: ${rp(w.sisa)}</strong></div>
+                <div class="muted">Diterima: ${rp(w.diterima)} • Terpakai: ${rp(w.terpakai)}${retTxt}</div>
+              </div>
+            </div>`;
+          })
+          .join('')
+      : '<span class="muted">Belum ada dana dialokasikan ke Kas PIC.</span>';
+
+    renderAdminHistory(d);
+  } else {
+    $('valPersen').textContent = `HP Kas: ${m.persenTersisa}% tersisa (${m.persen}% terpakai)`;
+    $('judulRingkasan').textContent = `Dompet Kas PIC (${d.bidang})`;
+    $('lblSisaUtama').textContent = 'Sisa Kas PIC Anda';
+    $('valSisaUtama').textContent = rp(m.sisaPic);
+    $('lblDanaMasuk').textContent = 'Dana Diterima';
+    $('valDanaMasuk').textContent = rp(m.danaDiterima);
+    $('lblTerpakai').textContent = 'Terpakai Kas PIC';
+    $('valTerpakai').textContent = rp(m.terpakaiPic);
+    $('valBelumReimb').textContent = rp(m.belumReimburs);
+    $('boxDisetorBalik').classList.toggle('hidden', m.disetorBalik <= 0);
+    $('valDisetorBalik').textContent = rp(m.disetorBalik);
+
+    $('hudSisa').textContent = rp(m.sisaPic);
+    $('hudModal').textContent = rp(m.danaDiterima);
+    $('hudReimb').textContent = rp(m.belumReimburs);
+
+    const alokList = d.daftarAlokasi || [];
+    $('listPicAlokasi').innerHTML = alokList.length
+      ? alokList
+          .map(
+            (a) => `
+            <div class="list-item row-between">
+              <div>
+                <strong>${escapeHtml(String(a.tanggal).slice(0, 10))}</strong>
+                <div class="muted">${escapeHtml(a.catatan || 'Transfer Kas Induk')}</div>
+              </div>
+              <strong class="alok-plus">+${rp(a.nominal)}</strong>
+            </div>`
+          )
+          .join('')
+      : '<span class="muted">Belum ada transfer dana dari Kas Induk.</span>';
+  }
+
+  $('judulBreakdown').textContent = d.isAdmin ? 'Statistik per Bidang' : 'Statistik per Kategori';
+  const breakdown = d.breakdown || [];
+  $('listBreakdown').innerHTML = breakdown.length
+    ? breakdown
+        .map((b, idx) => {
+          const cls = idx === 0 ? 'rank-1' : idx === 1 ? 'rank-2' : idx === 2 ? 'rank-3' : 'rank-n';
+          return `
+          <div class="list-item" style="display:flex; gap:10px; align-items:center;">
+            <span class="rank-badge ${cls}">${idx + 1}</span>
+            <div style="flex:1;">
+              <div class="row-between"><strong>${escapeHtml(b.label)}</strong><strong>${rp(b.terpakai)}</strong></div>
+              <div class="muted">Belum reimburs: ${rp(b.belumReimburs)}</div>
+            </div>
+          </div>`;
+        })
+        .join('')
+    : '<span class="muted">Belum ada pengeluaran tercatat.</span>';
+
+  renderRabOverview(d);
+  renderSetorBalik(d);
+}
+
+function renderRabOverview(d) {
+  const isAdmin = Boolean(d && d.isAdmin);
+  const rabRows = isAdmin ? (d.rabList || []) : (d && d.rabBidang ? [d.rabBidang] : []);
+  $('cardRabOverview').classList.toggle('hidden', !isAdmin && rabRows.length === 0);
+  $('wrapAdminRabForm').classList.toggle('hidden', !isAdmin);
+
+  $('listRabOverview').innerHTML = rabRows.length
+    ? rabRows
+        .map((rb) => {
+          const pct = Math.min(100, Math.max(0, Number(rb.persen || 0)));
+          const barColor = rb.persen >= 100 ? '#dc2626' : rb.persen >= 80 ? '#f59e0b' : '#16a34a';
+          const realisasi = rb.realisasi != null
+            ? Number(rb.realisasi || 0)
+            : Number(rb.terpakai || 0) + Number(rb.belumReimburs || 0);
+          const adminBtns = isAdmin
+            ? `<div style="display:flex; gap:6px; margin-top:6px;">
+                <button type="button" class="btn btn-secondary btn-sm btn-edit-rab" data-bidang="${escapeHtml(rb.bidang)}" data-pagu="${Number(rb.pagu || 0)}" style="width:auto; margin-top:0;">Ubah Pagu</button>
+                <button type="button" class="btn btn-danger btn-sm btn-del-rab" data-bidang="${escapeHtml(rb.bidang)}" style="width:auto; margin-top:0;">Hapus</button>
+              </div>`
+            : '';
+          return `
+            <div class="rab-row">
+              <div class="row-between">
+                <strong>${escapeHtml(rb.bidang)}</strong>
+                <strong>${Number(rb.persen || 0)}% • ${rp(realisasi)} / ${rp(rb.pagu)}</strong>
+              </div>
+              <div class="rab-bar-wrap">
+                <div class="rab-bar" style="width:${pct}%; background:${barColor};"></div>
+              </div>
+              <div class="muted">Riil: ${rp(rb.terpakai)} • Pending Reimburs: ${rp(rb.belumReimburs)} • Sisa Pagu: <strong style="color:${rb.sisa < 0 ? '#dc2626' : 'inherit'};">${rp(rb.sisa)}</strong></div>
+              ${adminBtns}
+            </div>`;
+        })
+        .join('')
+    : '<span class="muted">Belum ada pagu anggaran (RAB) ditetapkan untuk event ini.</span>';
+
+  if (isAdmin) {
+    $('listRabOverview').querySelectorAll('.btn-edit-rab').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        $('rabBidang').value = btn.dataset.bidang;
+        setNominalValue('rabPagu', 'rabPaguPreview', btn.dataset.pagu);
+        $('rabBidang').focus();
+      })
+    );
+    $('listRabOverview').querySelectorAll('.btn-del-rab').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const bidang = btn.dataset.bidang;
+        const ok = await showConfirmModal(
+          'Hapus Pagu RAB',
+          `Hapus pagu anggaran bidang "${bidang}"?`,
+          'Ya, Hapus',
+          true
+        );
+        if (!ok) return;
+        try {
+          await apiCall('deleteBudget', { bidang });
+          showGameToast('Pagu RAB dihapus.', 'coin');
+          refreshBootstrap();
+        } catch (err) {
+          showMsg('rabMsg', err.message, 'danger');
+        }
+      })
+    );
+  }
+}
+
+$('btnSimpanRab').addEventListener('click', async () => {
+  const bidang = $('rabBidang').value.trim();
+  const pagu = parseNominal($('rabPagu').value);
+  if (!bidang || pagu <= 0) {
+    return showMsg('rabMsg', 'Nama bidang dan nominal pagu RAB (> 0) wajib diisi.', 'danger');
+  }
+  try {
+    $('btnSimpanRab').disabled = true;
+    showMsg('rabMsg', '', 'info');
+    await apiCall('saveBudget', { bidang, pagu });
+    showGameToast('PAGU RAB DISIMPAN!', 'clear');
+    $('rabBidang').value = '';
+    setNominalValue('rabPagu', 'rabPaguPreview', 0);
+    refreshBootstrap();
+  } catch (err) {
+    showMsg('rabMsg', err.message, 'danger');
+  } finally {
+    $('btnSimpanRab').disabled = false;
+  }
+});
+
+function renderSetorBalik(d) {
+  const list = (d && d.daftarSetorBalik) || [];
+  const isAdmin = Boolean(d && d.isAdmin);
+  const myEmail = (state.email || '').toLowerCase();
+
+  $('listSetorBalik').innerHTML = list.length
+    ? list
+        .map((r) => {
+          const canDel = isAdmin || (myEmail && String(r.oleh || '').toLowerCase().includes(myEmail));
+          const buktiLink = r.bukti_url
+            ? `<a class="link" href="${escapeHtml(r.bukti_url)}" target="_blank" rel="noopener">Bukti</a>`
+            : '';
+          const delBtn = canDel
+            ? `<button type="button" class="btn btn-danger btn-sm btn-del-ret" data-id="${escapeHtml(r.id)}" style="width:auto; margin-top:0;">Hapus</button>`
+            : '';
+          return `
+            <div class="list-item">
+              <div class="row-between">
+                <div>
+                  <strong>${escapeHtml(r.bidang)}</strong>
+                  <div class="muted">${escapeHtml(String(r.tanggal || '').slice(0, 10))} • ${escapeHtml(r.oleh || '-')}</div>
+                </div>
+                <strong class="alok-plus">+${rp(r.nominal)}</strong>
+              </div>
+              ${r.catatan ? `<div class="muted" style="margin-top:4px;">${escapeHtml(r.catatan)}</div>` : ''}
+              ${buktiLink || delBtn ? `<div style="display:flex; gap:10px; align-items:center; justify-content:flex-end; margin-top:6px;">${buktiLink}${delBtn}</div>` : ''}
+            </div>`;
+        })
+        .join('')
+    : '<span class="muted">Belum ada catatan setor balik sisa kas PIC.</span>';
+
+  $('listSetorBalik').querySelectorAll('.btn-del-ret').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      const ok = await showConfirmModal(
+        'Hapus Setor Balik',
+        'Hapus catatan setor balik kas PIC ke Kas Induk ini?',
+        'Ya, Hapus',
+        true
+      );
+      if (!ok) return;
+      try {
+        await apiCall('deleteCashReturn', { id: btn.dataset.id });
+        showGameToast('Catatan setor balik dihapus.', 'coin');
+        refreshBootstrap();
+      } catch (err) {
+        showMsg('retMsg', err.message, 'danger');
+      }
+    })
+  );
+}
+
+$('retBukti').addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) {
+    state.returnBuktiBase64 = '';
+    $('retPreview').src = '';
+    $('retPreview').classList.add('hidden');
+    return;
+  }
+  try {
+    const dataUrl = await processReceiptImage(file, { maxSide: 1000, quality: 0.72 });
+    state.returnBuktiBase64 = dataUrl;
+    $('retPreview').src = dataUrl;
+    $('retPreview').classList.remove('hidden');
+  } catch (err) {
+    showMsg('retMsg', err.message || 'Gagal membaca foto bukti.', 'danger');
+  }
+});
+
+$('btnSimpanSetorBalik').addEventListener('click', async () => {
+  const isAdmin = state.user && state.user.peran === 'admin';
+  const tanggal = $('retTanggal').value || todayStr();
+  const bidang = isAdmin ? $('retBidang').value.trim() : (state.user ? state.user.bidang : '');
+  const nominal = parseNominal($('retNominal').value);
+  const catatan = $('retCatatan').value.trim();
+
+  if (!bidang || nominal <= 0) {
+    return showMsg('retMsg', 'Bidang PIC dan nominal setor balik (> 0) wajib diisi.', 'danger');
+  }
+  try {
+    $('btnSimpanSetorBalik').disabled = true;
+    showMsg('retMsg', '', 'info');
+    await apiCall('addCashReturn', {
+      tanggal,
+      bidang,
+      nominal,
+      catatan,
+      buktiBase64: state.returnBuktiBase64
+    });
+    showGameToast('SETOR BALIK DICATAT!', 'clear');
+    showMsg('retMsg', 'Pengembalian sisa Kas PIC ke Kas Induk berhasil dicatat.', 'success');
+    setNominalValue('retNominal', 'retNominalPreview', 0);
+    $('retCatatan').value = '';
+    if (isAdmin) $('retBidang').value = '';
+    $('retBukti').value = '';
+    $('retPreview').src = '';
+    $('retPreview').classList.add('hidden');
+    state.returnBuktiBase64 = '';
+    refreshBootstrap();
+  } catch (err) {
+    showMsg('retMsg', err.message, 'danger');
+  } finally {
+    $('btnSimpanSetorBalik').disabled = false;
+  }
+});
+
+$('adminKasMode').addEventListener('change', (e) => {
+  const isModal = e.target.value === 'modal';
+  $('wrapModalSumber').classList.toggle('hidden', !isModal);
+  $('wrapAlokasiBidang').classList.toggle('hidden', isModal);
+});
+
+$('btnSimpanKasInduk').addEventListener('click', async () => {
+  const mode = $('adminKasMode').value;
+  const nominalVal = parseNominal($('modNominal').value);
+  try {
+    $('btnSimpanKasInduk').disabled = true;
+    showMsg('modalMsg', '', 'info');
+    if (mode === 'modal') {
+      await apiCall('addModal', {
+        tanggal: $('modTanggal').value,
+        nominal: nominalVal,
+        sumber: $('modSumber').value.trim(),
+        catatan: $('modCatatan').value.trim()
+      });
+      showGameToast('MODAL BERHASIL DISIMPAN!', 'clear');
+    } else {
+      await apiCall('addAlokasi', {
+        tanggal: $('modTanggal').value,
+        nominal: nominalVal,
+        bidang: $('alokBidang').value.trim(),
+        catatan: $('modCatatan').value.trim()
+      });
+      showGameToast('DANA DIKIRIM KE PIC!', 'coin');
+    }
+    setNominalValue('modNominal', 'modNominalPreview', 0);
+    $('modSumber').value = '';
+    $('modCatatan').value = '';
+    refreshBootstrap();
+  } catch (err) {
+    showMsg('modalMsg', err.message, 'danger');
+  } finally {
+    $('btnSimpanKasInduk').disabled = false;
+  }
+});
+
+/* ==================== KATEGORI & OCR ==================== */
+function populateBidangDropdown() {
+  const isAdmin = state.user && state.user.peran === 'admin';
+  const aktifCats = state.categories.filter((c) => c.aktif === 'ya');
+  const bidangList = isAdmin
+    ? [...new Set(aktifCats.map((c) => c.bidang))]
+    : [state.user.bidang];
+
+  $('inpBidang').innerHTML = bidangList
+    .map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`)
+    .join('');
+  $('inpBidang').disabled = !isAdmin;
+
+  $('listBidangDatalist').innerHTML = [...new Set(state.categories.map((c) => c.bidang))]
+    .map((b) => `<option value="${escapeHtml(b)}">`)
+    .join('');
+
+  if (isAdmin) {
+    const prevFilter = $('filterBidang').value || 'semua';
+    const allBidang = [...new Set(state.expenses.map((e) => e.bidang).concat(bidangList))];
+    $('filterBidang').innerHTML =
+      `<option value="semua">Semua Bidang</option>` +
+      allBidang.map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
+    if ([...$('filterBidang').options].some((o) => o.value === prevFilter)) {
+      $('filterBidang').value = prevFilter;
+    }
+  }
+  populateKategoriDropdown('inpBidang', 'inpKategori');
+}
+
+function populateKategoriDropdown(bidangElId, katElId) {
+  const bidang = $(bidangElId).value;
+  const list = state.categories
+    .filter((c) => c.bidang === bidang && c.aktif === 'ya')
+    .map((c) => c.kategori);
+  $(katElId).innerHTML = list.length
+    ? list.map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('')
+    : '<option value="">-- Tambah kategori di menu Akun --</option>';
+}
+
+$('inpBidang').addEventListener('change', () => populateKategoriDropdown('inpBidang', 'inpKategori'));
+$('editBidang').addEventListener('change', () => populateKategoriDropdown('editBidang', 'editKategori'));
+
+function renderCategoriesList() {
+  const isAdmin = state.user && state.user.peran === 'admin';
+  $('listKategori').innerHTML = state.categories.length
+    ? state.categories
+        .map(
+          (c) => `
+          <div class="list-item row-between">
+            <div>
+              <strong>${escapeHtml(c.bidang)}</strong> — ${escapeHtml(c.kategori)}
+              <div><span class="pill ${c.aktif === 'ya' ? 'pill-ok' : 'pill-warn'}">${c.aktif === 'ya' ? 'Aktif' : 'Nonaktif'}</span></div>
+            </div>
+            ${isAdmin ? `<button type="button" class="btn btn-secondary btn-sm btn-toggle-kat" data-id="${c.id || c.rowIndex}" data-next="${c.aktif === 'ya' ? 'tidak' : 'ya'}">${c.aktif === 'ya' ? 'Nonaktifkan' : 'Aktifkan'}</button>` : ''}
+          </div>`
+        )
+        .join('')
+    : '<span class="muted">Belum ada kategori di event ini.</span>';
+
+  $('listKategori').querySelectorAll('.btn-toggle-kat').forEach((b) => {
+    b.addEventListener('click', async () => {
+      try {
+        b.disabled = true;
+        const idNum = Number(b.dataset.id);
+        await apiCall('toggleCategory', { id: idNum, rowIndex: idNum, aktif: b.dataset.next });
+        refreshBootstrap();
+      } catch (err) {
+        showMsg('katMsg', err.message, 'danger');
+        b.disabled = false;
+      }
+    });
+  });
+}
+
+$('btnTambahKat').addEventListener('click', async () => {
+  try {
+    $('btnTambahKat').disabled = true;
+    await apiCall('addCategory', {
+      bidang: $('katBidang').value.trim(),
+      kategori: $('katNama').value.trim()
+    });
+    $('katNama').value = '';
+    showMsg('katMsg', 'Kategori ditambahkan!', 'success');
+    refreshBootstrap();
+  } catch (err) {
+    showMsg('katMsg', err.message, 'danger');
+  } finally {
+    $('btnTambahKat').disabled = false;
+  }
+});
+
+async function handleReceiptFileSelected(e) {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  try {
+    showMsg('ocrStatus', 'Memperkecil & menyiapkan foto nota...', 'info');
+    $('ocrStatus').classList.remove('hidden');
+
+    const { colorDataUrl } = await processReceiptImage(file, { maxSide: 1200, quality: 0.68 });
+    state.notaBase64 = colorDataUrl;
+    $('previewNota').src = colorDataUrl;
+    $('previewNota').classList.remove('hidden');
+    $('wrapHapusFoto').classList.remove('hidden');
+
+    if (!navigator.onLine) {
+      showMsg('ocrStatus', 'Sedang offline: foto tersimpan, isi detail secara manual.', 'warn');
+      return;
+    }
+
+    try {
+      showMsg('ocrStatus', 'Membaca nota dengan Cloudflare AI Vision...', 'info');
+      const cfRes = await apiCall('ocrReceipt', {
+        imageBase64: colorDataUrl,
+        bidang: $('inpBidang').value
+      });
+      const d = cfRes.data || {};
+      if (d.nominal) setNominalValue('inpNominal', 'inpNominalPreview', d.nominal);
+      if (d.tanggal) $('inpTanggal').value = d.tanggal;
+      if (d.vendor) $('inpVendor').value = d.vendor;
+      if (d.keterangan && !$('inpKeterangan').value.trim()) {
+        $('inpKeterangan').value = d.keterangan;
+      }
+      if (d.kategori) {
+        const opt = [...$('inpKategori').options].find((o) => o.value === d.kategori);
+        if (opt) $('inpKategori').value = d.kategori;
+      }
+      showMsg('ocrStatus', 'Cloudflare AI OCR & Auto-Kategori selesai! Periksa & edit sebelum Simpan.', 'success');
+      return;
+    } catch (cfErr) {
+      showMsg('ocrStatus', 'Beralih ke OCR browser (Tesseract.js)...', 'info');
+    }
+
+    const ocrDataUrl = await createOcrGrayscaleDataUrl(colorDataUrl);
+    await loadTesseractCdn();
+    const { data: { text } } = await window.Tesseract.recognize(ocrDataUrl, 'ind');
+    const parsed = parseReceiptText(text);
+    if (parsed.nominal) setNominalValue('inpNominal', 'inpNominalPreview', parsed.nominal);
+    if (parsed.tanggal) $('inpTanggal').value = parsed.tanggal;
+    if (parsed.vendor) $('inpVendor').value = parsed.vendor;
+    showMsg('ocrStatus', 'OCR browser selesai! Periksa & edit hasil sebelum menekan Simpan.', 'success');
+  } catch (err) {
+    showMsg('ocrStatus', err.message || 'OCR gagal membaca otomatis, silakan isi manual.', 'danger');
+  }
+}
+
+$('inpFotoKamera').addEventListener('change', handleReceiptFileSelected);
+$('inpFotoGaleri').addEventListener('change', handleReceiptFileSelected);
+$('btnHapusFoto').addEventListener('click', () => {
+  state.notaBase64 = '';
+  $('inpFotoKamera').value = '';
+  $('inpFotoGaleri').value = '';
+  $('previewNota').src = '';
+  $('previewNota').classList.add('hidden');
+  $('wrapHapusFoto').classList.add('hidden');
+  $('ocrStatus').classList.add('hidden');
+});
+
+$('btnSimpanExp').addEventListener('click', async () => {
+  const clientId = 'EXP-' + Date.now() + '-' + Math.floor(Math.random() * 900 + 100);
+  const nominalNum = parseNominal($('inpNominal').value);
+  const payload = {
+    client_id: clientId,
+    event_id: state.eventId,
+    tanggal: $('inpTanggal').value,
+    bidang: $('inpBidang').value,
+    kategori: $('inpKategori').value,
+    vendor: $('inpVendor').value.trim(),
+    keterangan: $('inpKeterangan').value.trim(),
+    nominal: nominalNum,
+    dibayar_dari: $('inpDibayar').value,
+    notaBase64: state.notaBase64
+  };
+
+  if (!payload.tanggal || !payload.kategori || !payload.nominal || payload.nominal <= 0) {
+    return showMsg('addMsg', 'Tanggal, kategori, dan nominal (> 0) wajib diisi.', 'danger');
+  }
+
+  try {
+    $('btnSimpanExp').disabled = true;
+    showMsg('addMsg', 'Menyimpan pengeluaran...', 'info');
+    if (!navigator.onLine) {
+      const offlineErr = new Error('OFFLINE');
+      offlineErr.isTransient = true;
+      throw offlineErr;
+    }
+
+    try {
+      await apiCall('addExpense', payload);
+    } catch (dupErr) {
+      if (dupErr.isDuplicate || dupErr.code === 'DUPLICATE_WARNING') {
+        const ok = await showConfirmModal(
+          'Peringatan Nota Mirip',
+          dupErr.message,
+          'Tetap Simpan',
+          false
+        );
+        if (!ok) {
+          showMsg('addMsg', 'Penyimpanan dibatalkan untuk mencegah nota ganda.', 'warn');
+          return;
+        }
+        payload.allow_duplicate = true;
+        await apiCall('addExpense', payload);
+      } else {
+        throw dupErr;
+      }
+    }
+
+    showGameToast(`QUEST COMPLETE! +${payload.notaBase64 ? 25 : 10} XP`, 'coin');
+    showMsg('addMsg', 'Pengeluaran berhasil disimpan!', 'success');
+    resetTambahForm();
+    refreshBootstrap();
+  } catch (err) {
+    if (err.isValidationError) {
+      showMsg('addMsg', err.message, 'danger');
+    } else if (err.isSessionExpired) {
+      await enqueueOffline({
+        owner_email: state.email,
+        event_id: state.eventId,
+        event_name: state.eventName,
+        payload
+      });
+      await updateOfflineBanner();
+    } else {
+      await enqueueOffline({
+        owner_email: state.email,
+        event_id: state.eventId,
+        event_name: state.eventName,
+        payload
+      });
+      await updateOfflineBanner();
+      showMsg('addMsg', 'Sinyal terputus/server sibuk: disimpan aman ke Antrean Offline HP!', 'warn');
+      resetTambahForm();
+    }
+  } finally {
+    $('btnSimpanExp').disabled = false;
+  }
+});
+
+function resetTambahForm() {
+  setNominalValue('inpNominal', 'inpNominalPreview', 0);
+  $('inpVendor').value = '';
+  $('inpKeterangan').value = '';
+  $('inpFotoKamera').value = '';
+  $('inpFotoGaleri').value = '';
+  $('previewNota').src = '';
+  $('previewNota').classList.add('hidden');
+  $('wrapHapusFoto').classList.add('hidden');
+  $('ocrStatus').classList.add('hidden');
+  state.notaBase64 = '';
+}
+
+/* ==================== RIWAYAT, EDIT, HAPUS, & EKSPOR ==================== */
+['searchExp', 'tglDari', 'tglSampai', 'filterBidang', 'filterSumber', 'filterReimb'].forEach((id) => {
+  $(id).addEventListener('input', renderRiwayat);
+  $(id).addEventListener('change', renderRiwayat);
+});
+
+function getFilteredExpenses() {
+  const q = $('searchExp').value.toLowerCase().trim();
+  const dari = $('tglDari').value;
+  const sampai = $('tglSampai').value;
+  const fb = $('filterBidang').value || 'semua';
+  const fs = $('filterSumber').value || 'semua';
+  const fr = $('filterReimb').value;
+
+  return state.expenses.filter((e) => {
+    if (dari && e.tanggal < dari) return false;
+    if (sampai && e.tanggal > sampai) return false;
+    if (fb !== 'semua' && e.bidang !== fb) return false;
+    if (fs !== 'semua' && e.dibayar_dari !== fs) return false;
+    if (fr === 'belum' && !(e.dibayar_dari === 'Pribadi' && e.reimburs === 'Belum')) return false;
+    if (fr === 'sudah' && !(e.dibayar_dari === 'Pribadi' && e.reimburs === 'Sudah')) return false;
+    if (!q) return true;
+    return `${e.vendor} ${e.keterangan} ${e.kategori} ${e.bidang} ${e.nominal} ${e.oleh || ''}`
+      .toLowerCase()
+      .includes(q);
+  });
+}
+
+function renderRiwayat() {
+  const filtered = getFilteredExpenses();
+  const isAdmin = state.user && state.user.peran === 'admin';
+
+  $('listRiwayat').innerHTML = filtered.length
+    ? filtered
+        .map((e) => {
+          const badge =
+            e.dibayar_dari === 'Pribadi'
+              ? `<span class="pill ${e.reimburs === 'Sudah' ? 'pill-ok' : 'pill-warn'}">${e.reimburs === 'Sudah' ? 'CLEAR' : 'PENDING'} • ${escapeHtml(e.reimburs)}${e.tgl_reimburs ? ' (' + escapeHtml(e.tgl_reimburs) + ')' : ''}</span>`
+              : `<span class="pill pill-kas">${escapeHtml(e.dibayar_dari)}</span>`;
+          const notaLink = e.nota_url
+            ? `<a class="link" href="${escapeHtml(e.nota_url)}" target="_blank" rel="noopener">Nota</a>`
+            : '';
+          const buktiLink = e.bukti_reimburs_url
+            ? `<a class="link" href="${escapeHtml(e.bukti_reimburs_url)}" target="_blank" rel="noopener">Bukti TF</a>`
+            : '';
+          const canModify = isAdmin || e.reimburs !== 'Sudah';
+          const editBtn = canModify
+            ? `<button type="button" class="btn btn-secondary btn-sm btn-edit-exp" data-id="${escapeHtml(e.id)}">Edit</button>`
+            : '';
+          const delBtn = canModify
+            ? `<button type="button" class="btn btn-danger btn-sm btn-del-exp" data-id="${escapeHtml(e.id)}">Hapus</button>`
+            : '';
+          const pencatat = e.oleh ? ` • Oleh: ${escapeHtml(e.oleh)}` : '';
+
+          return `
+            <div class="list-item">
+              <div class="row-between">
+                <div>
+                  <strong>${escapeHtml(e.vendor || e.kategori)}</strong>
+                  <div class="muted">${escapeHtml(e.tanggal)} • ${escapeHtml(e.bidang)} / ${escapeHtml(e.kategori)}${pencatat}</div>
+                </div>
+                <strong>${rp(e.nominal)}</strong>
+              </div>
+              <div style="margin: 4px 0; font-size: 13px;">${escapeHtml(e.keterangan)}</div>
+              <div class="row-between" style="align-items: center; margin-top: 6px; flex-wrap: wrap;">
+                ${badge}
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">${notaLink}${buktiLink}${editBtn}${delBtn}</div>
+              </div>
+            </div>`;
+        })
+        .join('')
+    : '<span class="muted">Tidak ada transaksi yang cocok.</span>';
+
+  $('listRiwayat').querySelectorAll('.btn-edit-exp').forEach((b) =>
+    b.addEventListener('click', () => openEditModal(b.dataset.id))
+  );
+  $('listRiwayat').querySelectorAll('.btn-del-exp').forEach((b) =>
+    b.addEventListener('click', () => confirmDeleteExpense(b.dataset.id))
+  );
+}
+
+async function confirmDeleteExpense(id) {
+  const item = state.expenses.find((e) => e.id === id);
+  if (!item) return;
+  const ok = await showConfirmModal(
+    'Hapus Pengeluaran',
+    `Hapus "${item.vendor || item.kategori}" sebesar ${rp(item.nominal)}? Foto nota juga akan dihapus permanen.`,
+    'Ya, Hapus',
+    true
+  );
+  if (!ok) return;
+  try {
+    showMsg('riwayatMsg', 'Menghapus transaksi...', 'info');
+    await apiCall('deleteExpense', { id });
+    showMsg('riwayatMsg', 'Pengeluaran berhasil dihapus.', 'success');
+    refreshBootstrap();
+  } catch (err) {
+    showMsg('riwayatMsg', err.message, 'danger');
+  }
+}
+
+function safeFileSlug() {
+  return (state.eventName || 'Event').replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+$('btnExportCsv').addEventListener('click', () => {
+  const rows = getFilteredExpenses();
+  if (!rows.length) {
+    return showMsg('riwayatMsg', 'Tidak ada data transaksi untuk diekspor ke CSV.', 'warn');
+  }
+  showMsg('riwayatMsg', '', 'info');
+  const csvContent = buildCsvContent({
+    rows,
+    eventName: state.eventName,
+    eventId: state.eventId,
+    user: state.user,
+    dashboard: state.dashboard,
+    exportDate: todayStr()
+  });
+  triggerBlobDownload(
+    new Blob([csvContent], { type: 'text/csv;charset=utf-8;' }),
+    `Laporan-FinStage-${safeFileSlug()}-${todayStr()}.csv`
+  );
+});
+
+$('btnExportExcel').addEventListener('click', () => {
+  const rows = getFilteredExpenses();
+  if (!rows.length) {
+    return showMsg('riwayatMsg', 'Tidak ada data transaksi untuk diekspor ke Excel.', 'warn');
+  }
+  showMsg('riwayatMsg', '', 'info');
+  const xlsxBytes = buildXlsxBytes({
+    rows,
+    eventName: state.eventName,
+    eventId: state.eventId,
+    user: state.user,
+    dashboard: state.dashboard,
+    exportDate: todayStr()
+  });
+  triggerBlobDownload(
+    new Blob([xlsxBytes], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    }),
+    `Laporan-FinStage-${safeFileSlug()}-${todayStr()}.xlsx`
+  );
+});
+
+async function waitForPrintImages(containerEl, timeoutMs = 4000) {
+  const imgs = [...containerEl.querySelectorAll('img')];
+  if (!imgs.length) return;
+  await new Promise((resolve) => {
+    let remaining = imgs.length;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    const tick = () => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearTimeout(timer);
+        finish();
+      }
+    };
+    imgs.forEach((img) => {
+      if (img.complete) {
+        tick();
+      } else {
+        img.addEventListener('load', tick, { once: true });
+        img.addEventListener('error', tick, { once: true });
+      }
+    });
+  });
+}
+
+$('btnPrintLpj').addEventListener('click', async () => {
+  const rows = getFilteredExpenses();
+  if (!rows.length) {
+    return showMsg('riwayatMsg', 'Tidak ada data transaksi untuk dicetak sebagai LPJ PDF.', 'warn');
+  }
+  const includePhotos = Boolean($('chkLpjPhotos') && $('chkLpjPhotos').checked);
+  $('printArea').innerHTML = buildLpjPrintHtml({
+    rows,
+    eventName: state.eventName,
+    eventId: state.eventId,
+    user: state.user,
+    dashboard: state.dashboard,
+    exportDate: todayStr(),
+    includePhotos
+  });
+  if (includePhotos) {
+    showMsg('riwayatMsg', 'Menyiapkan lampiran foto nota untuk LPJ PDF...', 'info');
+    await waitForPrintImages($('printArea'), 4000);
+  }
+  showMsg('riwayatMsg', '', 'info');
+  window.print();
+});
+
+function renderAuditLogs() {
+  const q = ($('searchAudit').value || '').toLowerCase().trim();
+  const logs = (state.auditLogs || []).filter((l) => {
+    if (!q) return true;
+    return `${l.action} ${l.actor_email} ${l.target_id || ''} ${l.detail_json || ''} ${l.created_at}`
+      .toLowerCase()
+      .includes(q);
+  });
+  $('listAuditLogs').innerHTML = logs.length
+    ? logs
+        .map(
+          (l) => `
+          <div class="list-item">
+            <div class="row-between">
+              <strong>${escapeHtml(l.action)}</strong>
+              <span class="muted">${escapeHtml(String(l.created_at || '').replace('T', ' ').slice(0, 19))}</span>
+            </div>
+            <div class="muted">Aktor: ${escapeHtml(l.actor_email || '-')}${l.target_id ? ' • Target: ' + escapeHtml(l.target_id) : ''}</div>
+            ${l.detail_json ? `<div class="audit-detail">${escapeHtml(l.detail_json)}</div>` : ''}
+          </div>`
+        )
+        .join('')
+    : '<span class="muted">Belum ada jejak audit untuk pencarian ini.</span>';
+}
+
+async function loadAuditLogs() {
+  if (!state.user || state.user.peran !== 'admin' || !state.eventId) return;
+  try {
+    $('btnLoadAudit').disabled = true;
+    showMsg('auditMsg', '', 'info');
+    const res = await apiCall('getAuditLogs', { event_id: state.eventId, limit: 80 });
+    state.auditLogs = res.logs || [];
+    renderAuditLogs();
+  } catch (err) {
+    showMsg('auditMsg', err.message || 'Gagal memuat jejak audit.', 'danger');
+  } finally {
+    $('btnLoadAudit').disabled = false;
+  }
+}
+
+$('btnLoadAudit').addEventListener('click', loadAuditLogs);
+$('searchAudit').addEventListener('input', renderAuditLogs);
+
+function openEditModal(id) {
+  const item = state.expenses.find((e) => e.id === id);
+  if (!item) return;
+
+  showMsg('editMsg', '', 'info');
+  $('editId').value = item.id;
+  $('editTanggal').value = item.tanggal;
+  setNominalValue('editNominal', 'editNominalPreview', item.nominal);
+  $('editVendor').value = item.vendor || '';
+  $('editKeterangan').value = item.keterangan || '';
+
+  const isAdmin = state.user && state.user.peran === 'admin';
+  const activeBidangs = state.categories.filter((c) => c.aktif === 'ya').map((c) => c.bidang);
+  const bidangList = isAdmin
+    ? [...new Set([...activeBidangs, item.bidang].filter(Boolean))]
+    : [state.user.bidang];
+
+  $('editBidang').innerHTML = bidangList
+    .map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`)
+    .join('');
+  $('editBidang').value = item.bidang;
+  $('editBidang').disabled = !isAdmin;
+
+  populateKategoriDropdown('editBidang', 'editKategori');
+
+  const katOpts = [...$('editKategori').options];
+  const hasKat = katOpts.some((o) => o.value === item.kategori);
+  if (!hasKat && item.kategori) {
+    const opt = document.createElement('option');
+    opt.value = item.kategori;
+    opt.textContent = `${item.kategori} (Nonaktif)`;
+    $('editKategori').appendChild(opt);
+    showMsg(
+      'editMsg',
+      'Catatan: Kategori asli transaksi ini sedang nonaktif di event ini, namun tetap dipertahankan.',
+      'info'
+    );
+  }
+  $('editKategori').value = item.kategori;
+
+  openModal('modalEdit');
+}
+
+$('btnBatalEdit').addEventListener('click', () => closeModal('modalEdit'));
+$('btnSimpanEdit').addEventListener('click', async () => {
+  const nominalVal = parseNominal($('editNominal').value);
+  if (nominalVal <= 0) {
+    return showMsg('editMsg', 'Nominal harus lebih dari 0.', 'danger');
+  }
+  try {
+    $('btnSimpanEdit').disabled = true;
+    await apiCall('editExpense', {
+      id: $('editId').value,
+      tanggal: $('editTanggal').value,
+      bidang: $('editBidang').value,
+      kategori: $('editKategori').value,
+      vendor: $('editVendor').value.trim(),
+      keterangan: $('editKeterangan').value.trim(),
+      nominal: nominalVal
+    });
+    closeModal('modalEdit');
+    refreshBootstrap();
+  } catch (err) {
+    showMsg('editMsg', err.message, 'danger');
+  } finally {
+    $('btnSimpanEdit').disabled = false;
+  }
+});
+
+/* ==================== REIMBURS ==================== */
+$('searchReimb').addEventListener('input', () => {
+  state.reimbSearch = $('searchReimb').value;
+  renderReimburs();
+});
+$('filterReimbStatus').addEventListener('change', () => {
+  state.reimbFilter = $('filterReimbStatus').value;
+  renderReimburs();
+});
+
+function syncBatchReimbBar(pendingItems) {
+  const isAdmin = state.user && state.user.peran === 'admin';
+  const selectedSet = new Set(state.selectedReimbIds || []);
+  const selectedItems = pendingItems.filter((e) => selectedSet.has(e.id));
+  const showBar = Boolean(isAdmin && selectedItems.length > 0);
+  $('batchReimbBar').classList.toggle('hidden', !showBar);
+  if (showBar) {
+    const sum = selectedItems.reduce((s, e) => s + Number(e.nominal || 0), 0);
+    $('batchReimbInfo').textContent = `${selectedItems.length} nota dipilih • Total Transfer: ${rp(sum)}`;
+  }
+}
+
+function renderReimburs() {
+  const allPribadi = state.expenses.filter((e) => e.dibayar_dari === 'Pribadi');
+  const pendingItems = allPribadi.filter((e) => e.reimburs === 'Belum');
+  const totalBelum = pendingItems.reduce((s, e) => s + Number(e.nominal || 0), 0);
+
+  $('reimbTotalBelum').textContent = rp(totalBelum);
+
+  const badgeEl = $('navReimbBadge');
+  if (pendingItems.length > 0) {
+    badgeEl.textContent = pendingItems.length > 99 ? '99+' : String(pendingItems.length);
+    badgeEl.classList.remove('hidden');
+  } else {
+    badgeEl.classList.add('hidden');
+  }
+
+  const isAdmin = state.user && state.user.peran === 'admin';
+  $('cardReimbSummaryByKru').classList.toggle('hidden', !isAdmin || pendingItems.length === 0);
+
+  if (isAdmin && pendingItems.length > 0) {
+    const byKru = {};
+    pendingItems.forEach((e) => {
+      const email = extractEmailFromOleh(e.oleh);
+      const key = email || String(e.oleh || 'Lainnya');
+      if (!byKru[key]) {
+        byKru[key] = {
+          key,
+          email,
+          label: e.oleh || key,
+          total: 0,
+          ids: []
+        };
+      }
+      byKru[key].total += Number(e.nominal || 0);
+      byKru[key].ids.push(e.id);
+    });
+
+    const groups = Object.values(byKru).sort((a, b) => b.total - a.total);
+    $('listReimbByKru').innerHTML = groups
+      .map((g) => {
+        const bankTxt = formatBankChipText(g.email);
+        const bankHtml = bankTxt
+          ? `<div class="bank-chip">${escapeHtml(bankTxt)}</div>`
+          : `<div class="muted" style="font-size:11px;">Belum isi rekening di tab Akun</div>`;
+        return `
+          <div class="list-item">
+            <div class="row-between" style="align-items: center; gap: 8px;">
+              <div style="flex:1;">
+                <strong>${escapeHtml(g.label)}</strong>
+                <div class="muted">${g.ids.length} nota pending • Total: <strong>${rp(g.total)}</strong></div>
+                ${bankHtml}
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm btn-select-kru" data-key="${escapeHtml(g.key)}" style="width:auto; margin-top:0;">Pilih Semua</button>
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    $('listReimbByKru').querySelectorAll('.btn-select-kru').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const group = byKru[btn.dataset.key];
+        if (!group) return;
+        const merged = new Set([...(state.selectedReimbIds || []), ...group.ids]);
+        state.selectedReimbIds = [...merged];
+        renderReimburs();
+      });
+    });
+  } else {
+    $('listReimbByKru').innerHTML = '';
+  }
+
+  syncBatchReimbBar(pendingItems);
+
+  const q = String(state.reimbSearch || '').toLowerCase().trim();
+  const statusFilter = state.reimbFilter || 'semua';
+  const selectedSet = new Set(state.selectedReimbIds || []);
+
+  const filtered = allPribadi.filter((e) => {
+    if (statusFilter === 'belum' && e.reimburs !== 'Belum') return false;
+    if (statusFilter === 'sudah' && e.reimburs !== 'Sudah') return false;
+    if (!q) return true;
+    return `${e.vendor} ${e.keterangan} ${e.kategori} ${e.bidang} ${e.oleh || ''} ${e.nominal}`
+      .toLowerCase()
+      .includes(q);
+  });
+
+  $('listReimburs').innerHTML = filtered.length
+    ? filtered
+        .map((e) => {
+          const email = extractEmailFromOleh(e.oleh);
+          const bankTxt = formatBankChipText(email);
+          const bankChip = bankTxt ? `<div class="bank-chip">${escapeHtml(bankTxt)}</div>` : '';
+          const notaLink = e.nota_url
+            ? `<a class="link" href="${escapeHtml(e.nota_url)}" target="_blank" rel="noopener">Lihat Nota</a>`
+            : '';
+          const buktiLink = e.bukti_reimburs_url
+            ? `<a class="link" href="${escapeHtml(e.bukti_reimburs_url)}" target="_blank" rel="noopener">Lihat Bukti TF</a>`
+            : '';
+          const canProcess = isAdmin && e.reimburs === 'Belum';
+          const prosesBtn = canProcess
+            ? `<button type="button" class="btn btn-success btn-sm btn-open-reimb" data-id="${escapeHtml(e.id)}">Proses Reimburs</button>`
+            : '';
+          const headerHtml = canProcess
+            ? `<div class="reimb-item-head" style="flex:1;">
+                <input type="checkbox" class="chk-reimb" data-id="${escapeHtml(e.id)}" ${selectedSet.has(e.id) ? 'checked' : ''} aria-label="Pilih nota untuk batch reimburs" />
+                <div>
+                  <strong>${escapeHtml(e.vendor || e.kategori)}</strong>
+                  <div class="muted">${escapeHtml(e.tanggal)} • ${escapeHtml(e.bidang)} • ${escapeHtml(e.oleh)}</div>
+                  ${bankChip}
+                </div>
+              </div>`
+            : `<div>
+                <strong>${escapeHtml(e.vendor || e.kategori)}</strong>
+                <div class="muted">${escapeHtml(e.tanggal)} • ${escapeHtml(e.bidang)} • ${escapeHtml(e.oleh)}</div>
+                ${bankChip}
+              </div>`;
+          return `
+          <div class="list-item">
+            <div class="row-between">
+              ${headerHtml}
+              <strong>${rp(e.nominal)}</strong>
+            </div>
+            ${e.keterangan ? `<div style="margin:4px 0; font-size:13px;">${escapeHtml(e.keterangan)}</div>` : ''}
+            <div class="row-between" style="align-items: center; margin-top: 6px; flex-wrap: wrap;">
+              <span class="pill ${e.reimburs === 'Sudah' ? 'pill-ok' : 'pill-warn'}">${e.reimburs === 'Sudah' ? 'CLEAR • ' + escapeHtml(e.tgl_reimburs) : 'PENDING'}</span>
+              <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                ${notaLink}${buktiLink}${prosesBtn}
+              </div>
+            </div>
+          </div>`;
+        })
+        .join('')
+    : '<span class="muted">Tidak ada pengeluaran dana pribadi yang cocok.</span>';
+
+  $('listReimburs').querySelectorAll('.chk-reimb').forEach((chk) =>
+    chk.addEventListener('change', () => {
+      const id = chk.dataset.id;
+      const cur = new Set(state.selectedReimbIds || []);
+      if (chk.checked) cur.add(id);
+      else cur.delete(id);
+      state.selectedReimbIds = [...cur];
+      syncBatchReimbBar(pendingItems);
+    })
+  );
+
+  $('listReimburs').querySelectorAll('.btn-open-reimb').forEach((b) =>
+    b.addEventListener('click', () => openReimbModal(b.dataset.id))
+  );
+}
+
+function extractEmailFromOleh(oleh) {
+  const m = String(oleh || '').match(/\(([^)]+)\)/);
+  return m ? m[1].trim().toLowerCase() : '';
+}
+
+function formatBankChipText(email) {
+  const b = email && state.userBanks ? state.userBanks[email] : null;
+  if (!b || !b.bank_nama || !b.bank_rekening) return '';
+  return `🏦 ${b.bank_nama} • ${b.bank_rekening}${b.bank_atas_nama ? ' a.n. ' + b.bank_atas_nama : ''}`;
+}
+
+function openReimbModal(id) {
+  state.batchReimbIds = [];
+  $('reimbId').value = id;
+  $('reimbTgl').value = todayStr();
+  $('reimbBukti').value = '';
+  $('reimbPreview').src = '';
+  $('reimbPreview').classList.add('hidden');
+  state.buktiReimbBase64 = '';
+  $('reimbModalTitle').textContent = 'Proses Reimburs (Kas Induk)';
+  const item = state.expenses.find((e) => e.id === id);
+  if (item) {
+    const email = extractEmailFromOleh(item.oleh);
+    const bankTxt = formatBankChipText(email);
+    $('reimbModalSummary').textContent = `${item.vendor || item.kategori} • ${rp(item.nominal)} • ${item.oleh || '-'}${bankTxt ? ' | ' + bankTxt : ''}`;
+    $('reimbModalSummary').classList.remove('hidden');
+  } else {
+    $('reimbModalSummary').classList.add('hidden');
+  }
+  showMsg('reimbModalMsg', '', 'info');
+  openModal('modalReimb');
+}
+
+function openBatchReimbModal() {
+  const selectedSet = new Set(state.selectedReimbIds || []);
+  const items = state.expenses.filter(
+    (e) => selectedSet.has(e.id) && e.dibayar_dari === 'Pribadi' && e.reimburs === 'Belum'
+  );
+  if (!items.length) {
+    return showMsg('reimbMsg', 'Pilih minimal 1 nota pending terlebih dahulu.', 'warn');
+  }
+  state.batchReimbIds = items.map((i) => i.id);
+  const totalNominal = items.reduce((s, i) => s + Number(i.nominal || 0), 0);
+  const emails = [...new Set(items.map((i) => extractEmailFromOleh(i.oleh)).filter(Boolean))];
+  const bankInfo = emails.length === 1 ? formatBankChipText(emails[0]) : `${emails.length} penerima berbeda`;
+
+  $('reimbId').value = '';
+  $('reimbTgl').value = todayStr();
+  $('reimbBukti').value = '';
+  $('reimbPreview').src = '';
+  $('reimbPreview').classList.add('hidden');
+  state.buktiReimbBase64 = '';
+  $('reimbModalTitle').textContent = `Proses Batch Reimburs (${items.length} Nota)`;
+  $('reimbModalSummary').textContent = `Total Transfer: ${rp(totalNominal)}${bankInfo ? ' • ' + bankInfo : ''}`;
+  $('reimbModalSummary').classList.remove('hidden');
+  showMsg('reimbModalMsg', '', 'info');
+  openModal('modalReimb');
+}
+
+$('btnBatalReimb').addEventListener('click', () => closeModal('modalReimb'));
+
+$('reimbBukti').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  try {
+    showMsg('reimbModalMsg', 'Menyiapkan foto bukti transfer...', 'info');
+    const { colorDataUrl } = await processReceiptImage(f, { maxSide: 1200, quality: 0.7 });
+    state.buktiReimbBase64 = colorDataUrl;
+    $('reimbPreview').src = colorDataUrl;
+    $('reimbPreview').classList.remove('hidden');
+    showMsg('reimbModalMsg', '', 'info');
+  } catch (err) {
+    $('reimbBukti').value = '';
+    state.buktiReimbBase64 = '';
+    $('reimbPreview').classList.add('hidden');
+    showMsg('reimbModalMsg', err.message || 'Gagal membaca gambar bukti transfer.', 'danger');
+  }
+});
+
+$('btnKonfirmReimb').addEventListener('click', async () => {
+  try {
+    $('btnKonfirmReimb').disabled = true;
+    const tglReimb = $('reimbTgl').value;
+    if (state.batchReimbIds && state.batchReimbIds.length > 0) {
+      await apiCall('markReimbursedBatch', {
+        ids: state.batchReimbIds,
+        tgl_reimburs: tglReimb,
+        buktiBase64: state.buktiReimbBase64
+      });
+      state.selectedReimbIds = [];
+      state.batchReimbIds = [];
+      closeModal('modalReimb');
+      showGameToast('BATCH REIMBURS LUNAS! QUEST CLEAR!', 'clear');
+    } else {
+      await apiCall('markReimbursed', {
+        id: $('reimbId').value,
+        tgl_reimburs: tglReimb,
+        buktiBase64: state.buktiReimbBase64
+      });
+      const doneId = $('reimbId').value;
+      state.selectedReimbIds = (state.selectedReimbIds || []).filter((x) => x !== doneId);
+      closeModal('modalReimb');
+      showGameToast('REIMBURS LUNAS! QUEST CLEAR!', 'clear');
+    }
+    refreshBootstrap();
+  } catch (err) {
+    showMsg('reimbModalMsg', err.message, 'danger');
+  } finally {
+    $('btnKonfirmReimb').disabled = false;
+  }
+});
+
+$('btnProcessBatchReimb').addEventListener('click', () => {
+  openBatchReimbModal();
+});
+
+$('btnClearBatchReimb').addEventListener('click', () => {
+  state.selectedReimbIds = [];
+  renderReimburs();
+});
+
+$('btnSimpanBank').addEventListener('click', async () => {
+  const bank_nama = $('inpBankNama').value.trim();
+  const bank_rekening = $('inpBankRekening').value.trim();
+  const bank_atas_nama = $('inpBankAtasNama').value.trim();
+  if (!bank_nama || !bank_rekening) {
+    return showMsg('bankMsg', 'Nama bank/e-wallet dan nomor rekening wajib diisi.', 'danger');
+  }
+  try {
+    $('btnSimpanBank').disabled = true;
+    const res = await apiCall('saveBankInfo', {
+      bank_nama,
+      bank_rekening,
+      bank_atas_nama
+    });
+    if (state.user) {
+      state.user.bank_nama = res.bank_nama;
+      state.user.bank_rekening = res.bank_rekening;
+      state.user.bank_atas_nama = res.bank_atas_nama;
+      if (!state.userBanks) state.userBanks = {};
+      state.userBanks[state.user.email] = {
+        nama: state.user.nama,
+        bank_nama: res.bank_nama,
+        bank_rekening: res.bank_rekening,
+        bank_atas_nama: res.bank_atas_nama
+      };
+    }
+    showGameToast('REKENING DISIMPAN!', 'coin');
+    showMsg('bankMsg', 'Data rekening penerima reimburs berhasil disimpan.', 'success');
+    renderReimburs();
+  } catch (err) {
+    showMsg('bankMsg', err.message, 'danger');
+  } finally {
+    $('btnSimpanBank').disabled = false;
+  }
+});
+
+/* ==================== AKUN & KELOLA PENGGUNA ==================== */
+$('btnToggleTheme').addEventListener('click', () => {
+  const curr = document.documentElement.getAttribute('data-theme');
+  const next = curr === 'light' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', next);
+  writeStore('finstage_theme', next);
+});
+
+$('btnGantiPin').addEventListener('click', async () => {
+  const pinBaru = $('inpPinBaru').value.trim();
+  const pinConfirm = $('inpPinBaruConfirm').value.trim();
+  if (!/^\d{4,8}$/.test(pinBaru)) {
+    return showMsg('pinMsg', 'PIN baru harus berupa 4–8 digit angka.', 'danger');
+  }
+  if (pinBaru !== pinConfirm) {
+    return showMsg('pinMsg', 'Konfirmasi PIN baru tidak cocok.', 'danger');
+  }
+  try {
+    $('btnGantiPin').disabled = true;
+    await apiCall('changePin', { pinBaru });
+    $('inpPinBaru').value = '';
+    $('inpPinBaruConfirm').value = '';
+    showMsg('pinMsg', 'PIN berhasil diubah & di-hash.', 'success');
+  } catch (err) {
+    showMsg('pinMsg', err.message, 'danger');
+  } finally {
+    $('btnGantiPin').disabled = false;
+  }
+});
+
+function syncUsrBidangField() {
+  const isUsrAdmin = $('usrPeran').value === 'admin';
+  if (isUsrAdmin) {
+    $('usrBidang').value = 'Semua';
+    $('usrBidang').disabled = true;
+  } else {
+    if ($('usrBidang').value === 'Semua') $('usrBidang').value = '';
+    $('usrBidang').disabled = false;
+  }
+}
+$('usrPeran').addEventListener('change', syncUsrBidangField);
+
+async function loadUsersList() {
+  try {
+    const { users } = await apiCall('getUsers');
+    cachedUsers = users || [];
+    $('listUsers').innerHTML = cachedUsers.length
+      ? cachedUsers
+          .map(
+            (u, idx) => `
+            <div class="list-item row-between" style="align-items:center;">
+              <div>
+                <strong>${escapeHtml(u.nama)}</strong> (${escapeHtml(u.peran)})
+                <div class="muted">${escapeHtml(u.email)} • ${escapeHtml(u.bidang)}</div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm btn-edit-usr" data-idx="${idx}">Edit</button>
+            </div>`
+          )
+          .join('')
+      : '<span class="muted">Belum ada pengguna terdaftar.</span>';
+
+    $('listUsers').querySelectorAll('.btn-edit-usr').forEach((b) => {
+      b.addEventListener('click', () => {
+        const u = cachedUsers[Number(b.dataset.idx)];
+        if (!u) return;
+        $('usrEmail').value = u.email || '';
+        $('usrNama').value = u.nama || '';
+        $('usrPin').value = '';
+        $('usrPin').placeholder = 'Kosongkan jika PIN tetap';
+        $('usrPeran').value = u.peran === 'admin' ? 'admin' : 'pic';
+        $('usrBidang').value = u.bidang || '';
+        syncUsrBidangField();
+        showMsg('userMsg', `Mode edit untuk ${u.email}.`, 'info');
+        $('cardAdminUsers').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+  } catch (e) {
+    console.warn('loadUsersList error:', e);
+    $('listUsers').innerHTML = '<span class="muted">Gagal memuat daftar pengguna.</span>';
+  }
+}
+
+$('btnSimpanUser').addEventListener('click', async () => {
+  try {
+    $('btnSimpanUser').disabled = true;
+    await apiCall('saveUser', {
+      target_email: $('usrEmail').value.trim(),
+      nama: $('usrNama').value.trim(),
+      pin: $('usrPin').value.trim(),
+      peran: $('usrPeran').value,
+      bidang: $('usrBidang').value.trim()
+    });
+    $('usrEmail').value = '';
+    $('usrNama').value = '';
+    $('usrPin').value = '';
+    $('usrPin').placeholder = 'Isi untuk baru/reset';
+    $('usrPeran').value = 'pic';
+    $('usrBidang').value = '';
+    syncUsrBidangField();
+    showMsg('userMsg', 'Data pengguna berhasil disimpan!', 'success');
+    loadUsersList();
+  } catch (err) {
+    showMsg('userMsg', err.message, 'danger');
+  } finally {
+    $('btnSimpanUser').disabled = false;
+  }
+});
+
+initApp();

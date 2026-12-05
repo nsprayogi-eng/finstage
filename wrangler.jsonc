@@ -1,0 +1,51 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "finstage-api",
+  "main": "./src/index.ts",
+  "compatibility_date": "2026-12-04",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "finstage-db",
+      // Ganti database_id ini dengan UUID asli dari hasil `npx wrangler d1 create finstage-db` sebelum deploy remote
+      "database_id": "6457d509-e8e9-46b4-a61a-d8549f7e0dfc",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Akun Cloudflare belum mengaktifkan R2: blok r2_buckets dikomentari
+  // sehingga aplikasi otomatis fallback menyimpan media di D1 (media_chunks).
+  // "r2_buckets": [
+  //   {
+  //     "binding": "BUCKET",
+  //     "bucket_name": "finstage-media"
+  //   }
+  // ],
+  "ai": {
+    "binding": "AI"
+  },
+  "vars": {
+    "ALLOWED_ORIGINS": "https://finstage-api.rytech-berkarya.workers.dev",
+    "ALLOW_LOCALHOST": "false",
+    "SESSION_TTL_SEC": "21600",
+    "OCR_MODEL": "@cf/meta/llama-3.2-11b-vision-instruct"
+  }
+}

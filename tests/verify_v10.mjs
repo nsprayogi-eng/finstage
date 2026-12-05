@@ -1,0 +1,363 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { computeDashboardMetrics, formatThousands, parseNominal, rp } from '../public/js/config.js';
+import { classifyApiError } from '../public/js/api.js';
+import { processSyncBatch } from '../public/js/offline-db.js';
+import { buildHash, parseHash } from '../public/js/router.js';
+import { parseReceiptText } from '../public/js/ocr.js';
+import {
+  buildCsvContent,
+  buildLpjPrintHtml,
+  buildXlsxBytes,
+  sanitizeSpreadsheetCell
+} from '../public/js/export.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PUBLIC_DIR = path.resolve(__dirname, '../public');
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  console.log(`PASS: ${name}`);
+  passed++;
+}
+async function testAsync(name, fn) {
+  await fn();
+  console.log(`PASS: ${name}`);
+  passed++;
+}
+
+/* ==================== TEST 1: OCR parseReceiptText ==================== */
+test('OCR: nominal berdesimal ,00 tidak membengkak 100x', () => {
+  const r1 = parseReceiptText('TOKO MAJU JAYA\nTOTAL Rp 150.000,00');
+  assert.equal(r1.nominal, 150000);
+  assert.equal(r1.vendor, 'TOKO MAJU JAYA');
+
+  const r2 = parseReceiptText('KAFE SENJA\nTOTAL BAYAR 75,000.00');
+  assert.equal(r2.nominal, 75000);
+
+  const r3 = parseReceiptText('WARUNG SOUND\nTOTAL Rp 1.250.000,-');
+  assert.equal(r3.nominal, 1250000);
+});
+
+test('OCR: prioritas GRAND TOTAL mengabaikan SUB TOTAL, TUNAI, KEMBALI', () => {
+  const receipt = [
+    'TOKO AUDIO BAAM',
+    'SUB TOTAL 100.000',
+    'PPN 11.000',
+    'GRAND TOTAL 111.000,00',
+    'TUNAI 150.000',
+    'KEMBALI 39.000'
+  ].join('\n');
+  const r = parseReceiptText(receipt);
+  assert.equal(r.nominal, 111000);
+});
+
+test('OCR: validasi tanggal ketat menolak bulan > 12 dan dukung bulan teks ID', () => {
+  assert.equal(parseReceiptText('Tanggal: 25/12/2026').tanggal, '2026-12-25');
+  assert.equal(parseReceiptText('Tanggal: 12/25/2026').tanggal, '');
+  assert.equal(parseReceiptText('Tanggal: 31/02/2026').tanggal, '');
+  assert.equal(parseReceiptText('04 Des 2026').tanggal, '2026-12-04');
+  assert.equal(parseReceiptText('2026-11-21').tanggal, '2026-11-21');
+});
+
+/* ==================== TEST 2: OFFLINE SYNC & ERROR CLASSIFIER ==================== */
+await testAsync('Offline Sync: HTTP 500 transient tidak menghapus item dan menghentikan loop', async () => {
+  const cls = classifyApiError({ httpStatus: 500, data: { ok: false, error: 'D1 overload' } });
+  assert.equal(cls.isTransient, true);
+  assert.equal(cls.isValidationError, false);
+
+  const items = [
+    { qid: 1, status: 'pending', payload: { client_id: 'A' } },
+    { qid: 2, status: 'pending', payload: { client_id: 'B' } }
+  ];
+  const removed = [];
+  const updated = [];
+  const res = await processSyncBatch(items, {
+    sendFn: async () => {
+      const err = new Error('Server error 500');
+      err.isTransient = true;
+      throw err;
+    },
+    removeFn: async (qid) => removed.push(qid),
+    updateFn: async (it) => updated.push(it)
+  });
+  assert.equal(res.synced, 0);
+  assert.equal(res.stoppedByNetwork, true);
+  assert.deepEqual(removed, []);
+  assert.deepEqual(updated, []);
+});
+
+await testAsync('Offline Sync: SESSION_EXPIRED tidak menghapus item dan menghentikan loop', async () => {
+  const cls = classifyApiError({ httpStatus: 200, data: { ok: false, code: 'SESSION_EXPIRED' } });
+  assert.equal(cls.isSessionExpired, true);
+  assert.equal(cls.isTransient, false);
+
+  const items = [{ qid: 10, status: 'pending', payload: { client_id: 'X' } }];
+  const removed = [];
+  const res = await processSyncBatch(items, {
+    sendFn: async () => {
+      const err = new Error('Sesi habis');
+      err.isSessionExpired = true;
+      throw err;
+    },
+    removeFn: async (qid) => removed.push(qid),
+    updateFn: async () => {}
+  });
+  assert.equal(res.stoppedBySession, true);
+  assert.deepEqual(removed, []);
+});
+
+await testAsync('Offline Sync: error validasi menandai failed tanpa hapus lalu lanjut item valid', async () => {
+  const items = [
+    { qid: 1, status: 'pending', payload: { client_id: 'BAD' } },
+    { qid: 2, status: 'pending', payload: { client_id: 'GOOD' } }
+  ];
+  const removed = [];
+  const updated = [];
+  const res = await processSyncBatch(items, {
+    sendFn: async (payload) => {
+      if (payload.client_id === 'BAD') {
+        const err = new Error('Kategori tidak valid');
+        err.isValidationError = true;
+        throw err;
+      }
+      return { ok: true };
+    },
+    removeFn: async (qid) => removed.push(qid),
+    updateFn: async (it) => updated.push(it)
+  });
+
+  assert.equal(res.failed, 1);
+  assert.equal(res.synced, 1);
+  assert.deepEqual(removed, [2]);
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0].qid, 1);
+  assert.equal(updated[0].status, 'failed');
+  assert.equal(updated[0].lastError, 'Kategori tidak valid');
+});
+
+/* ==================== TEST 3: FORMULA INJECTION & VALID XLSX ==================== */
+test('Export: sanitasi formula injection CSV & OOXML .xlsx valid', () => {
+  assert.equal(sanitizeSpreadsheetCell('=CMD|"/C calc"!A0'), "'=CMD|\"/C calc\"!A0");
+  assert.equal(sanitizeSpreadsheetCell('- Kabel 2m'), "'- Kabel 2m");
+  assert.equal(sanitizeSpreadsheetCell('+6281234'), "'+6281234");
+  assert.equal(sanitizeSpreadsheetCell('@SUM(A1:A2)'), "'@SUM(A1:A2)");
+  assert.equal(sanitizeSpreadsheetCell('Kabel XLR'), 'Kabel XLR');
+
+  const sampleRows = [
+    {
+      tanggal: '2026-12-04',
+      bidang: 'Produksi',
+      kategori: 'Sound System',
+      vendor: '=EVIL()',
+      keterangan: '- Kabel jack 2m',
+      dibayar_dari: 'Pribadi',
+      reimburs: 'Belum',
+      tgl_reimburs: '',
+      nominal: 150000,
+      nota_url: 'https://example.com/nota.jpg',
+      bukti_reimburs_url: '',
+      oleh: 'Andi (andi@konser.id)'
+    }
+  ];
+  const dash = {
+    isAdmin: true,
+    totalModal: 10000000,
+    totalBelanjaRiil: 0,
+    sisaEvent: 10000000,
+    belumReimburs: 150000,
+    sisaKasInduk: 10000000
+  };
+
+  const csv = buildCsvContent({
+    rows: sampleRows,
+    eventName: 'Bam Fest & Co',
+    eventId: 'EVT-1',
+    user: { nama: 'Bendahara', peran: 'admin' },
+    dashboard: dash,
+    exportDate: '2026-12-04'
+  });
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.ok(csv.includes('"\'=EVIL()"'));
+  assert.ok(csv.includes('"\'- Kabel jack 2m"'));
+
+  const xlsxBytes = buildXlsxBytes({
+    rows: sampleRows,
+    eventName: 'Bam Fest & Co',
+    eventId: 'EVT-1',
+    user: { nama: 'Bendahara', peran: 'admin' },
+    dashboard: dash,
+    exportDate: '2026-12-04'
+  });
+  assert.ok(xlsxBytes instanceof Uint8Array);
+  assert.equal(xlsxBytes[0], 0x50);
+  assert.equal(xlsxBytes[1], 0x4b);
+  assert.equal(xlsxBytes[2], 0x03);
+  assert.equal(xlsxBytes[3], 0x04);
+  fs.writeFileSync('/tmp/test_finstage_export.xlsx', xlsxBytes);
+
+  const dashWithRab = {
+    ...dash,
+    totalSetorBalik: 500000,
+    totalRab: 2000000,
+    rabList: [
+      {
+        bidang: 'Produksi',
+        pagu: 2000000,
+        terpakai: 0,
+        belumReimburs: 150000,
+        realisasi: 150000,
+        sisa: 1850000,
+        persen: 8
+      }
+    ]
+  };
+  const rowsWithBukti = [
+    {
+      ...sampleRows[0],
+      bukti_reimburs_url: 'https://example.com/tf.jpg',
+      tgl_reimburs: '2026-12-05'
+    }
+  ];
+
+  const lpj = buildLpjPrintHtml({
+    rows: rowsWithBukti,
+    eventName: 'Bam Fest & Co',
+    eventId: 'EVT-1',
+    user: { nama: 'Bendahara', peran: 'admin' },
+    dashboard: dashWithRab,
+    exportDate: '2026-12-04'
+  });
+  assert.ok(lpj.includes('sig-grid'));
+  assert.ok(lpj.includes('Ketua Pelaksana'));
+  assert.ok(lpj.includes('Ringkasan Pagu Anggaran (RAB vs Realisasi)'));
+  assert.ok(lpj.includes('page-break'));
+  assert.ok(lpj.includes('photo-grid'));
+  assert.ok(lpj.includes('photo-card'));
+  assert.ok(lpj.includes('Lampiran Foto Nota'));
+  assert.ok(lpj.includes('https://example.com/nota.jpg'));
+  assert.ok(lpj.includes('https://example.com/tf.jpg'));
+
+  const lpjNoPhoto = buildLpjPrintHtml({
+    rows: rowsWithBukti,
+    eventName: 'Bam Fest & Co',
+    eventId: 'EVT-1',
+    user: { nama: 'Bendahara', peran: 'admin' },
+    dashboard: dashWithRab,
+    exportDate: '2026-12-04',
+    includePhotos: false
+  });
+  assert.equal(lpjNoPhoto.includes('photo-grid'), false);
+  assert.equal(lpjNoPhoto.includes('page-break'), false);
+});
+
+/* ==================== TEST 4: DASHBOARD NET BALANCE & DEFISIT ==================== */
+test('Dashboard Metrics: Admin memperhitungkan belumReimburs, totalSetorBalik, & totalRab', () => {
+  const m = computeDashboardMetrics({
+    isAdmin: true,
+    totalModal: 10000000,
+    totalSetorBalik: 500000,
+    totalRab: 6000000,
+    totalBelanjaRiil: 0,
+    sisaEvent: 10000000,
+    belumReimburs: 8500000,
+    sisaKasInduk: 10500000
+  });
+  assert.equal(m.sisaBersih, 1500000);
+  assert.equal(m.totalSetorBalik, 500000);
+  assert.equal(m.totalRab, 6000000);
+  assert.equal(m.persen, 85);
+  assert.equal(m.persenTersisa, 15);
+  assert.equal(m.peringatanKritis, true);
+});
+
+test('Dashboard Metrics: PIC setor balik penuh membuat sisaPic 0 tanpa memicu peringatan kritis', () => {
+  const m = computeDashboardMetrics({
+    isAdmin: false,
+    danaDiterima: 2000000,
+    terpakaiPic: 1500000,
+    disetorBalik: 500000,
+    belumReimburs: 0
+  });
+  assert.equal(m.sisaPic, 0);
+  assert.equal(m.disetorBalik, 500000);
+  assert.equal(m.persen, 100);
+  assert.equal(m.persenTersisa, 0);
+  assert.equal(m.peringatanKritis, false);
+});
+
+test('Dashboard Metrics: PIC defisit atau danaDiterima 0 dengan belanja > 0 tetap HP Kritis 100%', () => {
+  const m = computeDashboardMetrics({
+    isAdmin: false,
+    danaDiterima: 0,
+    terpakaiPic: 200000,
+    sisaPic: -200000,
+    belumReimburs: 0
+  });
+  assert.equal(m.persen, 100);
+  assert.equal(m.persenTersisa, 0);
+  assert.equal(m.peringatanKritis, true);
+  assert.equal(rp(-200000), '-Rp 200.000');
+  assert.equal(parseNominal('1.500.000'), 1500000);
+  assert.equal(formatThousands('1500000'), '1.500.000');
+});
+
+/* ==================== TEST 5: HASH ROUTER ==================== */
+test('Hash Router: parseHash dan buildHash round-trip dengan benar', () => {
+  assert.deepEqual(parseHash('#/e/EVT-2026/reimburs'), {
+    view: 'event',
+    eventId: 'EVT-2026',
+    tab: 'reimburs'
+  });
+  const built = buildHash({ view: 'event', eventId: 'EVT 1', tab: 'riwayat' });
+  assert.equal(built, '#/e/EVT%201/riwayat');
+  assert.deepEqual(parseHash(built), {
+    view: 'event',
+    eventId: 'EVT 1',
+    tab: 'riwayat'
+  });
+  assert.deepEqual(parseHash('#/events'), { view: 'events' });
+  assert.deepEqual(parseHash('#/login'), { view: 'login' });
+  assert.deepEqual(parseHash(''), { view: 'root' });
+});
+
+/* ==================== TEST 6: STATIC INTEGRITY AUDIT ==================== */
+test('Static Integrity: APP_SHELL, manifest icons, dan seluruh DOM ID cocok', () => {
+  const swText = fs.readFileSync(path.join(PUBLIC_DIR, 'sw.js'), 'utf8');
+  const shellMatch = swText.match(/const APP_SHELL = \[([\s\S]*?)\];/);
+  assert.ok(shellMatch, 'APP_SHELL tidak ditemukan di sw.js');
+  const shellItems = [...shellMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.ok(shellItems.length >= 10);
+  for (const rel of shellItems) {
+    const cleanRel = rel === './' ? 'index.html' : rel.replace(/^\.\//, '');
+    const full = path.join(PUBLIC_DIR, cleanRel);
+    assert.ok(fs.existsSync(full), `Asset APP_SHELL hilang: ${rel}`);
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.start_url, './');
+  for (const icon of manifest.icons) {
+    const iconPath = path.join(PUBLIC_DIR, icon.src.replace(/^\.\//, ''));
+    assert.ok(fs.existsSync(iconPath), `Icon manifest hilang: ${icon.src}`);
+  }
+
+  const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+  assert.equal(/\son(click|change|submit|input)=/i.test(html), false, 'Ditemukan inline event handler di index.html');
+
+  const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+  const jsFiles = fs.readdirSync(path.join(PUBLIC_DIR, 'js')).filter((f) => f.endsWith('.js'));
+  for (const jf of jsFiles) {
+    const code = fs.readFileSync(path.join(PUBLIC_DIR, 'js', jf), 'utf8');
+    for (const m of code.matchAll(/\$\(\s*'([^']+)'\s*\)/g)) {
+      const domId = m[1];
+      assert.ok(htmlIds.has(domId), `ID '${domId}' dirujuk di js/${jf} tetapi tidak ada di index.html`);
+    }
+  }
+});
+
+console.log(`\nALL ${passed} TESTS PASSED!`);
