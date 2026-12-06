@@ -40,8 +40,15 @@
   "ai": {
     "binding": "AI"
   },
+  "workers_dev": true,
+  "routes": [
+    {
+      "pattern": "finstage.baamentertainment.com/*",
+      "zone_id": "ad2ce359fa73cf7b49d42eb806b738a5"
+    }
+  ],
   "vars": {
-    "ALLOWED_ORIGINS": "https://finstage-api.baam-entertainment-official.workers.dev",
+    "ALLOWED_ORIGINS": "https://finstage.baamentertainment.com,https://finstage-api.baam-entertainment-official.workers.dev",
     "ALLOW_LOCALHOST": "false",
     "SESSION_TTL_SEC": "21600",
     "OCR_MODEL": "@cf/meta/llama-3.2-11b-vision-instruct"
