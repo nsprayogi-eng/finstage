@@ -86,7 +86,7 @@ export async function handleOcrReceipt(
   if (eventId) {
     const query = targetBidang
       ? env.DB.prepare(
-          `SELECT kategori FROM categories WHERE event_id = ? AND bidang = ? AND aktif = 'ya'`
+          `SELECT kategori FROM categories WHERE event_id = ? AND bidang = ? COLLATE NOCASE AND aktif = 'ya'`
         ).bind(eventId, targetBidang)
       : env.DB.prepare(
           `SELECT kategori FROM categories WHERE event_id = ? AND aktif = 'ya'`

@@ -4,12 +4,14 @@ export function resolveDefaultApiUrl() {
     if (
       host === 'localhost' ||
       host === '127.0.0.1' ||
-      host.endsWith('.workers.dev')
+      host.endsWith('.workers.dev') ||
+      host === 'finstage.baamentertainment.com' ||
+      host.endsWith('.baamentertainment.com')
     ) {
       return `${window.location.origin}/api`;
     }
   }
-  return 'https://finstage-api.baam-entertainment-official.workers.dev';
+  return 'https://finstage-api.baam-entertainment-official.workers.dev/api';
 }
 
 export const APP_CONFIG = {

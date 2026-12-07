@@ -45,6 +45,7 @@ let sharedAudioCtx = null;
 let ignoreNextPop = false;
 let confirmResolver = null;
 let cachedUsers = [];
+let toastTimer = null;
 
 /* ==================== INISIALISASI TEMA, SUARA & SW ==================== */
 const savedTheme = readStore('finstage_theme', 'konser_theme', '');
@@ -92,7 +93,11 @@ function showGameToast(msg, sfx = 'coin') {
   const t = $('gameToast');
   t.textContent = msg;
   t.classList.remove('hidden');
-  setTimeout(() => t.classList.add('hidden'), 2600);
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    t.classList.add('hidden');
+    toastTimer = null;
+  }, 2600);
 }
 
 function showMsg(elId, text, type = 'info') {
@@ -751,6 +756,10 @@ function enterEventApp(shouldFetch, initialTab = 'beranda', replaceRoute = false
   showMsg('rabMsg', '', 'info');
   showMsg('needMsg', '', 'info');
   showMsg('needListMsg', '', 'info');
+  showMsg('needCatMsg', '', 'info');
+  $('wrapNeedAddCat').classList.add('hidden');
+  $('needNewBidang').value = '';
+  $('needNewKategori').value = '';
   $('needNamaItem').value = '';
   $('needCatatan').value = '';
   setNominalValue('needEstimasi', 'needEstimasiPreview', 0);
@@ -1072,7 +1081,10 @@ function renderAdminHistory(d) {
 
 function renderDashboard(d) {
   if (!d) return;
-  $('eventLockedBanner').classList.toggle('hidden', d.eventStatus !== 'selesai');
+  const isLocked = d.eventStatus === 'selesai';
+  $('eventLockedBanner').classList.toggle('hidden', !isLocked);
+  $('btnSimpanKasInduk').disabled = isLocked;
+  $('btnSimpanExp').disabled = isLocked;
   const m = computeDashboardMetrics(d);
 
   const pb = $('progBar');
@@ -1181,9 +1193,10 @@ function renderDashboard(d) {
 
 function renderRabOverview(d) {
   const isAdmin = Boolean(d && d.isAdmin);
+  const isLocked = Boolean(d && d.eventStatus === 'selesai');
   const rabRows = isAdmin ? (d.rabList || []) : (d && d.rabBidang ? [d.rabBidang] : []);
   $('cardRabOverview').classList.toggle('hidden', !isAdmin && rabRows.length === 0);
-  $('wrapAdminRabForm').classList.toggle('hidden', !isAdmin);
+  $('wrapAdminRabForm').classList.toggle('hidden', !isAdmin || isLocked);
 
   $('listRabOverview').innerHTML = rabRows.length
     ? rabRows
@@ -1193,12 +1206,13 @@ function renderRabOverview(d) {
           const realisasi = rb.realisasi != null
             ? Number(rb.realisasi || 0)
             : Number(rb.terpakai || 0) + Number(rb.belumReimburs || 0);
-          const adminBtns = isAdmin
-            ? `<div style="display:flex; gap:6px; margin-top:6px;">
+          const adminBtns =
+            isAdmin && !isLocked
+              ? `<div style="display:flex; gap:6px; margin-top:6px;">
                 <button type="button" class="btn btn-secondary btn-sm btn-edit-rab" data-bidang="${escapeHtml(rb.bidang)}" data-pagu="${Number(rb.pagu || 0)}" style="width:auto; margin-top:0;">Ubah Pagu</button>
                 <button type="button" class="btn btn-danger btn-sm btn-del-rab" data-bidang="${escapeHtml(rb.bidang)}" style="width:auto; margin-top:0;">Hapus</button>
               </div>`
-            : '';
+              : '';
           return `
             <div class="rab-row">
               <div class="row-between">
@@ -1269,12 +1283,16 @@ $('btnSimpanRab').addEventListener('click', async () => {
 function renderSetorBalik(d) {
   const list = (d && d.daftarSetorBalik) || [];
   const isAdmin = Boolean(d && d.isAdmin);
+  const isLocked = Boolean(d && d.eventStatus === 'selesai');
   const myEmail = (state.email || '').toLowerCase();
+
+  $('btnSimpanSetorBalik').disabled = isLocked;
 
   $('listSetorBalik').innerHTML = list.length
     ? list
         .map((r) => {
-          const canDel = isAdmin || (myEmail && String(r.oleh || '').toLowerCase().includes(myEmail));
+          const canDel =
+            !isLocked && (isAdmin || (myEmail && String(r.oleh || '').toLowerCase().includes(myEmail)));
           const buktiLink = r.bukti_url
             ? `<a class="link" href="${escapeHtml(r.bukti_url)}" target="_blank" rel="noopener">Bukti</a>`
             : '';
@@ -1326,11 +1344,16 @@ $('retBukti').addEventListener('change', async (e) => {
     return;
   }
   try {
-    const dataUrl = await processReceiptImage(file, { maxSide: 1000, quality: 0.72 });
-    state.returnBuktiBase64 = dataUrl;
-    $('retPreview').src = dataUrl;
+    const { colorDataUrl } = await processReceiptImage(file, { maxSide: 1000, quality: 0.72 });
+    state.returnBuktiBase64 = colorDataUrl;
+    $('retPreview').src = colorDataUrl;
     $('retPreview').classList.remove('hidden');
+    showMsg('retMsg', '', 'info');
   } catch (err) {
+    $('retBukti').value = '';
+    state.returnBuktiBase64 = '';
+    $('retPreview').src = '';
+    $('retPreview').classList.add('hidden');
     showMsg('retMsg', err.message || 'Gagal membaca foto bukti.', 'danger');
   }
 });
@@ -1413,30 +1436,55 @@ $('btnSimpanKasInduk').addEventListener('click', async () => {
 });
 
 /* ==================== KATEGORI & OCR ==================== */
+function dedupeCaseInsensitive(items) {
+  const map = new Map();
+  for (const raw of items) {
+    const clean = String(raw || '').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!map.has(key)) map.set(key, clean);
+  }
+  return [...map.values()];
+}
+
 function populateBidangDropdown() {
   const isAdmin = state.user && state.user.peran === 'admin';
   const aktifCats = state.categories.filter((c) => c.aktif === 'ya');
   const bidangList = isAdmin
-    ? [...new Set(aktifCats.map((c) => c.bidang))]
+    ? dedupeCaseInsensitive(aktifCats.map((c) => c.bidang))
     : [state.user.bidang];
 
+  const prevInpBidang = $('inpBidang').value;
   $('inpBidang').innerHTML = bidangList
     .map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`)
     .join('');
+  if (prevInpBidang) {
+    const matchedInp = bidangList.find(
+      (b) => b.trim().toLowerCase() === prevInpBidang.trim().toLowerCase()
+    );
+    if (matchedInp) $('inpBidang').value = matchedInp;
+  }
   $('inpBidang').disabled = !isAdmin;
 
-  $('listBidangDatalist').innerHTML = [...new Set(state.categories.map((c) => c.bidang))]
+  $('listBidangDatalist').innerHTML = dedupeCaseInsensitive(
+    state.categories.map((c) => c.bidang)
+  )
     .map((b) => `<option value="${escapeHtml(b)}">`)
     .join('');
 
   if (isAdmin) {
     const prevFilter = $('filterBidang').value || 'semua';
-    const allBidang = [...new Set(state.expenses.map((e) => e.bidang).concat(bidangList))];
+    const allBidang = dedupeCaseInsensitive(
+      state.expenses.map((e) => e.bidang).concat(bidangList)
+    );
     $('filterBidang').innerHTML =
       `<option value="semua">Semua Bidang</option>` +
       allBidang.map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
-    if ([...$('filterBidang').options].some((o) => o.value === prevFilter)) {
-      $('filterBidang').value = prevFilter;
+    const matchedFilter = [...$('filterBidang').options].find(
+      (o) => o.value.trim().toLowerCase() === prevFilter.trim().toLowerCase()
+    );
+    if (matchedFilter) {
+      $('filterBidang').value = matchedFilter.value;
     }
   }
   populateKategoriDropdown('inpBidang', 'inpKategori');
@@ -1444,9 +1492,13 @@ function populateBidangDropdown() {
 }
 
 function populateKategoriDropdown(bidangElId, katElId) {
-  const bidang = $(bidangElId).value;
+  const bidangKey = String($(bidangElId).value || '').trim().toLowerCase();
   const list = state.categories
-    .filter((c) => c.bidang === bidang && c.aktif === 'ya')
+    .filter(
+      (c) =>
+        c.aktif === 'ya' &&
+        String(c.bidang || '').trim().toLowerCase() === bidangKey
+    )
     .map((c) => c.kategori);
   $(katElId).innerHTML = list.length
     ? list.map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('')
@@ -1576,6 +1628,12 @@ function startShoppingFromNeed(needId) {
   if (matchedBidang) {
     $('inpBidang').value = matchedBidang.value;
     populateKategoriDropdown('inpBidang', 'inpKategori');
+  } else if (item.bidang) {
+    showMsg(
+      'addMsg',
+      `Bidang "${item.bidang}" belum memiliki kategori aktif. Tambahkan kategori bidang terlebih dahulu di Beranda → Kebutuhan atau menu Akun.`,
+      'warn'
+    );
   }
 
   if (item.kategori) {
@@ -1740,6 +1798,9 @@ function renderNeeds() {
           b.disabled = true;
           showMsg('needListMsg', '', 'info');
           const res = await apiCall('toggleNeed', { id });
+          if (state.activeNeedId === id && res.status === 'COMPLETE') {
+            clearActiveNeed();
+          }
           showGameToast(
             res.status === 'COMPLETE' ? 'ITEM COMPLETE!' : 'DIKEMBALIKAN KE LISTED',
             'coin'
@@ -1769,6 +1830,9 @@ function renderNeeds() {
           b.disabled = true;
           showMsg('needListMsg', '', 'info');
           await apiCall('deleteNeed', { id });
+          if (state.activeNeedId === id) {
+            clearActiveNeed();
+          }
           showGameToast('ITEM KEBUTUHAN DIHAPUS!', 'coin');
           refreshBootstrap();
         } catch (err) {
@@ -1787,6 +1851,70 @@ $('filterNeedStatus').addEventListener('change', () => {
 $('filterNeedBidang').addEventListener('change', () => {
   state.needFilterBidang = $('filterNeedBidang').value || 'semua';
   renderNeeds();
+});
+
+$('btnToggleNeedAddCat').addEventListener('click', () => {
+  const wrap = $('wrapNeedAddCat');
+  const opening = wrap.classList.contains('hidden');
+  wrap.classList.toggle('hidden', !opening);
+  showMsg('needCatMsg', '', 'info');
+  if (opening) {
+    const isAdmin = state.user && state.user.peran === 'admin';
+    $('needNewBidang').value = isAdmin
+      ? $('needBidang').value || ''
+      : ((state.user && state.user.bidang) || '');
+    $('needNewBidang').disabled = !isAdmin;
+    $('needNewKategori').value = '';
+    if (isAdmin && !$('needNewBidang').value.trim()) {
+      $('needNewBidang').focus();
+    } else {
+      $('needNewKategori').focus();
+    }
+  }
+});
+
+$('btnCancelNeedCat').addEventListener('click', () => {
+  $('wrapNeedAddCat').classList.add('hidden');
+  showMsg('needCatMsg', '', 'info');
+});
+
+$('btnSaveNeedCat').addEventListener('click', async () => {
+  const isAdmin = state.user && state.user.peran === 'admin';
+  const bidang = isAdmin
+    ? $('needNewBidang').value.trim()
+    : ((state.user && state.user.bidang) || '');
+  const kategori = $('needNewKategori').value.trim();
+
+  if (!bidang || !kategori) {
+    return showMsg('needCatMsg', 'Nama bidang dan nama kategori wajib diisi.', 'danger');
+  }
+
+  try {
+    $('btnSaveNeedCat').disabled = true;
+    showMsg('needCatMsg', '', 'info');
+    await apiCall('addCategory', { bidang, kategori });
+    $('needNewKategori').value = '';
+    $('wrapNeedAddCat').classList.add('hidden');
+    showGameToast('KATEGORI BIDANG DITAMBAHKAN!', 'coin');
+    showMsg('needMsg', `Kategori "${kategori}" di bidang "${bidang}" berhasil ditambahkan.`, 'success');
+    await refreshBootstrap();
+
+    const bidangOpt = [...$('needBidang').options].find(
+      (o) => o.value.trim().toLowerCase() === bidang.toLowerCase()
+    );
+    if (bidangOpt) {
+      $('needBidang').value = bidangOpt.value;
+      populateNeedKategoriDropdown();
+      const katOpt = [...$('needKategori').options].find(
+        (o) => o.value.trim().toLowerCase() === kategori.toLowerCase()
+      );
+      if (katOpt) $('needKategori').value = katOpt.value;
+    }
+  } catch (err) {
+    showMsg('needCatMsg', err.message, 'danger');
+  } finally {
+    $('btnSaveNeedCat').disabled = false;
+  }
 });
 
 $('btnTambahNeed').addEventListener('click', async () => {
@@ -1826,6 +1954,8 @@ $('btnTambahNeed').addEventListener('click', async () => {
 
 function renderCategoriesList() {
   const isAdmin = state.user && state.user.peran === 'admin';
+  const isLocked = Boolean(state.dashboard && state.dashboard.eventStatus === 'selesai');
+  $('btnTambahKat').disabled = isLocked;
   $('listKategori').innerHTML = state.categories.length
     ? state.categories
         .map(
@@ -1835,7 +1965,7 @@ function renderCategoriesList() {
               <strong>${escapeHtml(c.bidang)}</strong> — ${escapeHtml(c.kategori)}
               <div><span class="pill ${c.aktif === 'ya' ? 'pill-ok' : 'pill-warn'}">${c.aktif === 'ya' ? 'Aktif' : 'Nonaktif'}</span></div>
             </div>
-            ${isAdmin ? `<button type="button" class="btn btn-secondary btn-sm btn-toggle-kat" data-id="${c.id || c.rowIndex}" data-next="${c.aktif === 'ya' ? 'tidak' : 'ya'}">${c.aktif === 'ya' ? 'Nonaktifkan' : 'Aktifkan'}</button>` : ''}
+            ${isAdmin && !isLocked ? `<button type="button" class="btn btn-secondary btn-sm btn-toggle-kat" data-id="${c.id || c.rowIndex}" data-next="${c.aktif === 'ya' ? 'tidak' : 'ya'}">${c.aktif === 'ya' ? 'Nonaktifkan' : 'Aktifkan'}</button>` : ''}
           </div>`
         )
         .join('')
@@ -1905,8 +2035,11 @@ async function handleReceiptFileSelected(e) {
         $('inpKeterangan').value = d.keterangan;
       }
       if (d.kategori) {
-        const opt = [...$('inpKategori').options].find((o) => o.value === d.kategori);
-        if (opt) $('inpKategori').value = d.kategori;
+        const targetKat = String(d.kategori).trim().toLowerCase();
+        const opt = [...$('inpKategori').options].find(
+          (o) => o.value.trim().toLowerCase() === targetKat
+        );
+        if (opt) $('inpKategori').value = opt.value;
       }
       showMsg('ocrStatus', 'Cloudflare AI OCR & Auto-Kategori selesai! Periksa & edit sebelum Simpan.', 'success');
       return;
@@ -2005,6 +2138,7 @@ $('btnSimpanExp').addEventListener('click', async () => {
         payload
       });
       await updateOfflineBanner();
+      resetTambahForm();
     } else {
       await enqueueOffline({
         owner_email: state.email,
@@ -2052,7 +2186,12 @@ function getFilteredExpenses() {
   return state.expenses.filter((e) => {
     if (dari && e.tanggal < dari) return false;
     if (sampai && e.tanggal > sampai) return false;
-    if (fb !== 'semua' && e.bidang !== fb) return false;
+    if (
+      fb !== 'semua' &&
+      String(e.bidang || '').trim().toLowerCase() !== fb.trim().toLowerCase()
+    ) {
+      return false;
+    }
     if (fs !== 'semua' && e.dibayar_dari !== fs) return false;
     if (fr === 'belum' && !(e.dibayar_dari === 'Pribadi' && e.reimburs === 'Belum')) return false;
     if (fr === 'sudah' && !(e.dibayar_dari === 'Pribadi' && e.reimburs === 'Sudah')) return false;
@@ -2066,6 +2205,7 @@ function getFilteredExpenses() {
 function renderRiwayat() {
   const filtered = getFilteredExpenses();
   const isAdmin = state.user && state.user.peran === 'admin';
+  const isLocked = Boolean(state.dashboard && state.dashboard.eventStatus === 'selesai');
 
   $('listRiwayat').innerHTML = filtered.length
     ? filtered
@@ -2080,7 +2220,7 @@ function renderRiwayat() {
           const buktiLink = e.bukti_reimburs_url
             ? `<a class="link" href="${escapeHtml(e.bukti_reimburs_url)}" target="_blank" rel="noopener">Bukti TF</a>`
             : '';
-          const canModify = isAdmin || e.reimburs !== 'Sudah';
+          const canModify = !isLocked && (isAdmin || e.reimburs !== 'Sudah');
           const editBtn = canModify
             ? `<button type="button" class="btn btn-secondary btn-sm btn-edit-exp" data-id="${escapeHtml(e.id)}">Edit</button>`
             : '';
@@ -2359,9 +2499,10 @@ $('filterReimbStatus').addEventListener('change', () => {
 
 function syncBatchReimbBar(pendingItems) {
   const isAdmin = state.user && state.user.peran === 'admin';
+  const isLocked = Boolean(state.dashboard && state.dashboard.eventStatus === 'selesai');
   const selectedSet = new Set(state.selectedReimbIds || []);
   const selectedItems = pendingItems.filter((e) => selectedSet.has(e.id));
-  const showBar = Boolean(isAdmin && selectedItems.length > 0);
+  const showBar = Boolean(!isLocked && isAdmin && selectedItems.length > 0);
   $('batchReimbBar').classList.toggle('hidden', !showBar);
   if (showBar) {
     const sum = selectedItems.reduce((s, e) => s + Number(e.nominal || 0), 0);
@@ -2385,6 +2526,7 @@ function renderReimburs() {
   }
 
   const isAdmin = state.user && state.user.peran === 'admin';
+  const isLocked = Boolean(state.dashboard && state.dashboard.eventStatus === 'selesai');
   $('cardReimbSummaryByKru').classList.toggle('hidden', !isAdmin || pendingItems.length === 0);
 
   if (isAdmin && pendingItems.length > 0) {
@@ -2412,6 +2554,9 @@ function renderReimburs() {
         const bankHtml = bankTxt
           ? `<div class="bank-chip">${escapeHtml(bankTxt)}</div>`
           : `<div class="muted" style="font-size:11px;">Belum isi rekening di tab Akun</div>`;
+        const selBtn = !isLocked
+          ? `<button type="button" class="btn btn-secondary btn-sm btn-select-kru" data-key="${escapeHtml(g.key)}" style="width:auto; margin-top:0;">Pilih Semua</button>`
+          : '';
         return `
           <div class="list-item">
             <div class="row-between" style="align-items: center; gap: 8px;">
@@ -2420,7 +2565,7 @@ function renderReimburs() {
                 <div class="muted">${g.ids.length} nota pending • Total: <strong>${rp(g.total)}</strong></div>
                 ${bankHtml}
               </div>
-              <button type="button" class="btn btn-secondary btn-sm btn-select-kru" data-key="${escapeHtml(g.key)}" style="width:auto; margin-top:0;">Pilih Semua</button>
+              ${selBtn}
             </div>
           </div>`;
       })
@@ -2466,7 +2611,7 @@ function renderReimburs() {
           const buktiLink = e.bukti_reimburs_url
             ? `<a class="link" href="${escapeHtml(e.bukti_reimburs_url)}" target="_blank" rel="noopener">Lihat Bukti TF</a>`
             : '';
-          const canProcess = isAdmin && e.reimburs === 'Belum';
+          const canProcess = !isLocked && isAdmin && e.reimburs === 'Belum';
           const prosesBtn = canProcess
             ? `<button type="button" class="btn btn-success btn-sm btn-open-reimb" data-id="${escapeHtml(e.id)}">Proses Reimburs</button>`
             : '';

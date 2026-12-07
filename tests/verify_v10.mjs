@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { computeDashboardMetrics, formatThousands, parseNominal, rp } from '../public/js/config.js';
+import {
+  computeDashboardMetrics,
+  formatThousands,
+  parseNominal,
+  resolveDefaultApiUrl,
+  rp
+} from '../public/js/config.js';
 import { classifyApiError } from '../public/js/api.js';
 import { processSyncBatch } from '../public/js/offline-db.js';
 import { buildHash, parseHash } from '../public/js/router.js';
@@ -354,8 +360,27 @@ test('Static Integrity: APP_SHELL, manifest icons, dan seluruh DOM ID cocok', ()
   assert.ok(/id="topbar"[\s\S]*?<span class="ver-badge">v10<\/span>/.test(html), 'Badge v10 tidak ditemukan di HUD header');
   assert.ok(/id="viewLogin"[\s\S]*?<span class="ver-badge">v10<\/span>/.test(html), 'Badge v10 tidak ditemukan di halaman Login');
   assert.ok(html.includes('id="btnSubPetiKas"') && html.includes('id="btnSubKebutuhan"'), 'Sub-tab Beranda Peti Kas | Kebutuhan hilang');
+  assert.ok(html.includes('id="btnToggleNeedAddCat"') && html.includes('id="wrapNeedAddCat"') && html.includes('id="needNewBidang"') && html.includes('id="needNewKategori"') && html.includes('id="btnSaveNeedCat"'), 'Form inline Tambah Kategori Bidang di Kebutuhan hilang');
   assert.ok(html.includes('id="activeNeedBanner"'), 'Banner activeNeedBanner di tab Tambah hilang');
   assert.match(swText, /const CACHE_NAME = 'finstage-v10';/, 'CACHE_NAME di sw.js harus finstage-v10');
+
+  const appJs = fs.readFileSync(path.join(PUBLIC_DIR, 'js/app.js'), 'utf8');
+  assert.match(
+    appJs,
+    /\$\('retBukti'\)\.addEventListener\('change'[\s\S]*?const\s*\{\s*colorDataUrl\s*\}\s*=\s*await\s+processReceiptImage/,
+    'retBukti harus melakukan destructuring { colorDataUrl } dari processReceiptImage'
+  );
+
+  // Verifikasi resolveDefaultApiUrl pada custom domain finstage.baamentertainment.com
+  const prevWin = globalThis.window;
+  try {
+    globalThis.window = { location: { hostname: 'finstage.baamentertainment.com', origin: 'https://finstage.baamentertainment.com' } };
+    assert.equal(resolveDefaultApiUrl(), 'https://finstage.baamentertainment.com/api');
+    globalThis.window = { location: { hostname: 'example.com', origin: 'https://example.com' } };
+    assert.equal(resolveDefaultApiUrl(), 'https://finstage-api.baam-entertainment-official.workers.dev/api');
+  } finally {
+    globalThis.window = prevWin;
+  }
 
   const mig0003Path = path.resolve(__dirname, '../migrations/0003_kebutuhan_pic.sql');
   assert.ok(fs.existsSync(mig0003Path), 'File migrations/0003_kebutuhan_pic.sql hilang');

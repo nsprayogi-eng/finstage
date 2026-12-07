@@ -1607,7 +1607,22 @@ export async function handleAddCategory(
   if (lockErr) return lockErr;
 
   const eid = access.event.event_id;
-  const bidang = user.peran === 'admin' ? String(req.bidang || '').trim() : user.bidang;
+  const requestedBidang = String(req.bidang || '').trim();
+  if (
+    user.peran !== 'admin' &&
+    requestedBidang &&
+    requestedBidang.toLowerCase() !== user.bidang.trim().toLowerCase()
+  ) {
+    return {
+      status: 403,
+      body: {
+        ok: false,
+        error: 'Akses ditolak: PIC hanya dapat menambah kategori untuk bidangnya sendiri.'
+      }
+    };
+  }
+
+  const bidang = user.peran === 'admin' ? requestedBidang : user.bidang.trim();
   const kategori = String(req.kategori || '').trim();
 
   if (!bidang || !kategori) {
@@ -1619,12 +1634,24 @@ export async function handleAddCategory(
 
   const dup = await db
     .prepare(
-      `SELECT id FROM categories WHERE event_id = ? AND bidang = ? COLLATE NOCASE AND kategori = ? COLLATE NOCASE`
+      `SELECT id, aktif
+       FROM categories
+       WHERE event_id = ? AND bidang = ? COLLATE NOCASE AND kategori = ? COLLATE NOCASE`
     )
     .bind(eid, bidang, kategori)
-    .first<{ id: number }>();
+    .first<{ id: number; aktif: string }>();
 
   if (dup) {
+    if (dup.aktif !== 'ya') {
+      return {
+        status: 409,
+        body: {
+          ok: false,
+          error:
+            'Kategori tersebut sudah ada namun berstatus nonaktif. Aktifkan kembali di menu Akun → Kelola Kategori.'
+        }
+      };
+    }
     return { status: 409, body: { ok: false, error: 'Kategori tersebut sudah ada di event ini.' } };
   }
 
@@ -1633,15 +1660,17 @@ export async function handleAddCategory(
     .bind(eid, bidang, kategori)
     .run();
 
+  const id = Number(ins.meta.last_row_id || 0);
+
   await logAudit(db, {
     eventId: eid,
     actorEmail: user.email,
     action: 'addCategory',
-    targetId: String(ins.meta.last_row_id || ''),
+    targetId: String(id || ''),
     detail: { bidang, kategori }
   });
 
-  return { status: 200, body: { ok: true } };
+  return { status: 200, body: { ok: true, id, bidang, kategori } };
 }
 
 export async function handleToggleCategory(

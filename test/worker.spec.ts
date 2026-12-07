@@ -1170,6 +1170,100 @@ describe('FinStage v10 Worker Integration Tests', () => {
     });
     expect(lockDel.status).toBe(403);
   });
+
+  it('enforces PIC bidang isolation on addCategory, handles inactive duplicates, and supports new bidang creation', async () => {
+    const adminLogin = await apiPost({
+      action: 'login',
+      email: 'admin@konser.id',
+      pin: '0123'
+    });
+    const adminToken = adminLogin.json.token as string;
+
+    const picLogin = await apiPost({
+      action: 'login',
+      email: 'pic.produksi@konser.id',
+      pin: '1111'
+    });
+    const picToken = picLogin.json.token as string;
+
+    const evRes = await apiPost({
+      action: 'createEvent',
+      email: 'admin@konser.id',
+      token: adminToken,
+      nama_event: 'Category Bidang Test Event',
+      tanggal_event: '2026-12-31'
+    });
+    const eventId = (evRes.json.event as { event_id: string }).event_id;
+
+    // Admin creates brand-new Bidang + Kategori
+    const addNewBidangCat = await apiPost({
+      action: 'addCategory',
+      email: 'admin@konser.id',
+      token: adminToken,
+      event_id: eventId,
+      bidang: 'Dekorasi',
+      kategori: 'Backdrop Panggung'
+    });
+    expect(addNewBidangCat.status).toBe(200);
+    expect(addNewBidangCat.json.ok).toBe(true);
+    expect(addNewBidangCat.json.bidang).toBe('Dekorasi');
+    expect(addNewBidangCat.json.kategori).toBe('Backdrop Panggung');
+
+    // Verify new bidang + kategori appears in getBootstrap
+    const bootRes = await apiPost({
+      action: 'getBootstrap',
+      email: 'admin@konser.id',
+      token: adminToken,
+      event_id: eventId
+    });
+    const cats = bootRes.json.categories as Array<{ id: number; bidang: string; kategori: string }>;
+    expect(cats.some((c) => c.bidang === 'Dekorasi' && c.kategori === 'Backdrop Panggung')).toBe(true);
+
+    // PIC tries adding category to another bidang -> 403
+    const picCrossCat = await apiPost({
+      action: 'addCategory',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId,
+      bidang: 'Artis',
+      kategori: 'Ilegal Lintas Bidang'
+    });
+    expect(picCrossCat.status).toBe(403);
+
+    // PIC adds category for their own bidang -> 200
+    const picOwnCat = await apiPost({
+      action: 'addCategory',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId,
+      bidang: 'Produksi',
+      kategori: 'Rigging Tambahan'
+    });
+    expect(picOwnCat.status).toBe(200);
+    const createdCatId = picOwnCat.json.id as number;
+    expect(createdCatId).toBeGreaterThan(0);
+
+    // Admin deactivates category, then duplicate insert reports inactive hint (409)
+    await apiPost({
+      action: 'toggleCategory',
+      email: 'admin@konser.id',
+      token: adminToken,
+      id: createdCatId,
+      aktif: 'tidak'
+    });
+
+    const dupInactive = await apiPost({
+      action: 'addCategory',
+      email: 'admin@konser.id',
+      token: adminToken,
+      event_id: eventId,
+      bidang: 'produksi',
+      kategori: 'rigging tambahan'
+    });
+    expect(dupInactive.status).toBe(409);
+    expect(String(dupInactive.json.error || '').toLowerCase()).toContain('nonaktif');
+  });
 });
+
 
 

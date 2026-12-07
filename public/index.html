@@ -311,6 +311,27 @@
               <select id="needKategori"></select>
             </div>
           </div>
+          <div style="margin-top: 8px; display: flex; justify-content: flex-end;">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnToggleNeedAddCat">+ Tambah Kategori Bidang</button>
+          </div>
+          <div id="wrapNeedAddCat" class="need-inline-box hidden">
+            <div style="font-weight: 800; font-size: 12px; margin-bottom: 6px; text-transform: uppercase;">Tambah Kategori / Bidang Baru</div>
+            <div id="needCatMsg"></div>
+            <div class="grid-2">
+              <div>
+                <label for="needNewBidang" style="margin-top: 0;">Nama Bidang</label>
+                <input type="text" id="needNewBidang" list="listBidangDatalist" placeholder="Mis: Produksi / Dekorasi" />
+              </div>
+              <div>
+                <label for="needNewKategori" style="margin-top: 0;">Nama Kategori</label>
+                <input type="text" id="needNewKategori" placeholder="Mis: Kabel &amp; Audio" />
+              </div>
+            </div>
+            <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
+              <button type="button" class="btn btn-success btn-sm" id="btnSaveNeedCat">Simpan Kategori</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnCancelNeedCat">Tutup</button>
+            </div>
+          </div>
           <label for="needNamaItem">Nama Item</label>
           <input type="text" id="needNamaItem" placeholder="Contoh: Kabel XLR 10m / Baterai AA 2 pack" />
           <label for="needEstimasi">Estimasi Biaya (Rp, opsional)</label>
