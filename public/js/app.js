@@ -603,6 +603,12 @@ function enterFromRouteOrSaved(initialRoute, shouldFetch = true) {
 }
 
 async function initApp() {
+  document.querySelectorAll('.ver-badge').forEach((el) => {
+    el.textContent = APP_CONFIG.version;
+  });
+  if ($('appVersionFoot')) {
+    $('appVersionFoot').textContent = `${APP_CONFIG.appName} ${APP_CONFIG.version} • ${APP_CONFIG.poweredBy}`;
+  }
   const initialRoute = parseHash(window.location.hash);
 
   if (APP_CONFIG.defaultApiUrl.includes('PASTE_URL_')) {

@@ -363,14 +363,27 @@ test('Static Integrity: APP_SHELL, manifest icons, dan seluruh DOM ID cocok', ()
   const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
   assert.equal(/\son(click|change|submit|input)=/i.test(html), false, 'Ditemukan inline event handler di index.html');
 
+  const pkgJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
+  const expectedVer = `v${pkgJson.version}`;
+  const versionTs = fs.readFileSync(path.resolve(__dirname, '../src/version.ts'), 'utf8');
+  assert.ok(
+    versionTs.includes(`APP_SEMVER = '${pkgJson.version}'`),
+    `src/version.ts harus sinkron dengan package.json (${pkgJson.version})`
+  );
+  const configJs = fs.readFileSync(path.join(PUBLIC_DIR, 'js/config.js'), 'utf8');
+  assert.ok(
+    configJs.includes(`version: '${expectedVer}'`),
+    `APP_CONFIG.version di config.js harus sinkron (${expectedVer})`
+  );
+
   const navBtnMatches = [...html.matchAll(/class="nav-btn(?:\s+[^"]*)?"/g)];
   assert.equal(navBtnMatches.length, 5, 'Bottom nav harus tetap 5 tab tanpa tab ke-6');
-  assert.ok(/id="topbar"[\s\S]*?<span class="ver-badge">v10<\/span>/.test(html), 'Badge v10 tidak ditemukan di HUD header');
-  assert.ok(/id="viewLogin"[\s\S]*?<span class="ver-badge">v10<\/span>/.test(html), 'Badge v10 tidak ditemukan di halaman Login');
+  assert.ok(new RegExp(`id="topbar"[\\s\\S]*?<span class="ver-badge">${expectedVer.replace(/\./g, '\\.')}<\\/span>`).test(html), `Badge ${expectedVer} tidak ditemukan di HUD header`);
+  assert.ok(new RegExp(`id="viewLogin"[\\s\\S]*?<span class="ver-badge">${expectedVer.replace(/\./g, '\\.')}<\\/span>`).test(html), `Badge ${expectedVer} tidak ditemukan di halaman Login`);
   assert.ok(html.includes('id="btnSubPetiKas"') && html.includes('id="btnSubKebutuhan"'), 'Sub-tab Beranda Peti Kas | Kebutuhan hilang');
   assert.ok(html.includes('id="btnToggleNeedAddCat"') && html.includes('id="wrapNeedAddCat"') && html.includes('id="needNewBidang"') && html.includes('id="needNewKategori"') && html.includes('id="btnSaveNeedCat"'), 'Form inline Tambah Kategori Bidang di Kebutuhan hilang');
   assert.ok(html.includes('id="activeNeedBanner"'), 'Banner activeNeedBanner di tab Tambah hilang');
-  assert.match(swText, /const CACHE_NAME = 'finstage-v10';/, 'CACHE_NAME di sw.js harus finstage-v10');
+  assert.ok(swText.includes(`const CACHE_NAME = 'finstage-${expectedVer}';`), `CACHE_NAME di sw.js harus finstage-${expectedVer}`);
 
   const appJs = fs.readFileSync(path.join(PUBLIC_DIR, 'js/app.js'), 'utf8');
   assert.match(

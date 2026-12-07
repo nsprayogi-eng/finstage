@@ -36,6 +36,7 @@ import {
 import { handleOcrReceipt } from './ocr.js';
 import { serveMediaFile } from './storage.js';
 import type { ApiRequestPayload, ApiResponse } from './types.js';
+import { APP_VERSION } from './version.js';
 
 const MAX_BODY_BYTES = 2_621_440; // 2.5 MB
 const DEFAULT_TTL_SEC = 21600;
@@ -159,7 +160,7 @@ export default {
       (url.pathname === '/api' || url.pathname === '/api/health')
     ) {
       return jsonResponse(
-        { ok: true, version: 'v10', message: 'FinStage Cloudflare D1 API aktif (v10).' },
+        { ok: true, version: APP_VERSION, message: `FinStage Cloudflare D1 API aktif (${APP_VERSION}).` },
         200,
         corsHeaders
       );
@@ -416,7 +417,7 @@ export default {
 
     if (request.method === 'GET' && url.pathname === '/') {
       return jsonResponse(
-        { ok: true, version: 'v10', message: 'FinStage Cloudflare D1 API aktif (v10).' },
+        { ok: true, version: APP_VERSION, message: `FinStage Cloudflare D1 API aktif (${APP_VERSION}).` },
         200,
         corsHeaders
       );

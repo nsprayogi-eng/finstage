@@ -2,6 +2,7 @@ import { createExecutionContext, env, SELF, waitOnExecutionContext } from 'cloud
 import { describe, expect, it } from 'vitest';
 import worker from '../src/index.js';
 import { sha256Hex } from '../src/crypto.js';
+import { APP_VERSION } from '../src/version.js';
 
 function makeJpegDataUrl(sizeBytes = 64): string {
   const bytes = new Uint8Array(sizeBytes);
@@ -70,7 +71,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     expect(healthRes.status).toBe(200);
     const healthJson = (await healthRes.json()) as Record<string, unknown>;
     expect(healthJson.ok).toBe(true);
-    expect(healthJson.version).toBe('v10');
+    expect(healthJson.version).toBe(APP_VERSION);
 
     const rootRes = await SELF.fetch('http://localhost:8787/');
     expect(rootRes.status).toBe(200);
@@ -922,7 +923,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     const healthRes = await SELF.fetch('http://localhost:8787/api/health');
     expect(healthRes.status).toBe(200);
     const healthJson = (await healthRes.json()) as Record<string, unknown>;
-    expect(healthJson.version).toBe('v10');
+    expect(healthJson.version).toBe(APP_VERSION);
 
     await ensureTestPic();
 

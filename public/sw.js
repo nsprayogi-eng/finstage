@@ -1,5 +1,5 @@
-// Service Worker untuk PWA FinStage (v10 - Rev P1/P2 Super Admin & Akun Accordion)
-const CACHE_NAME = 'finstage-v10';
+// Service Worker untuk PWA FinStage (v10.1.0)
+const CACHE_NAME = 'finstage-v10.1.0';
 const NETWORK_TIMEOUT_MS = 3500;
 
 const APP_SHELL = [
