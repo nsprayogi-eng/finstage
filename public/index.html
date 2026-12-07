@@ -347,9 +347,17 @@
               <button type="button" class="btn btn-secondary btn-need-plus" id="btnToggleNeedAddCat" title="Tambah Kategori Bidang" aria-label="Tambah Kategori Bidang">+</button>
             </div>
           </div>
+          <div id="needSelectedCatActions" class="need-cat-quick-actions hidden">
+            <span id="needSelectedCatLabel" class="muted"></span>
+            <div class="need-cat-quick-btns">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnEditSelectedNeedCat">Ubah Kategori</button>
+              <button type="button" class="btn btn-danger btn-sm" id="btnDelSelectedNeedCat">Hapus Kategori</button>
+            </div>
+          </div>
           <div id="wrapNeedAddCat" class="need-inline-box hidden">
-            <div style="font-weight: 800; font-size: 12px; margin-bottom: 6px; text-transform: uppercase;">Tambah Kategori / Bidang Baru</div>
+            <div id="needCatFormTitle" style="font-weight: 800; font-size: 12px; margin-bottom: 6px; text-transform: uppercase;">Tambah Kategori / Bidang Baru</div>
             <div id="needCatMsg"></div>
+            <input type="hidden" id="needEditCatId" />
             <div class="grid-2">
               <div>
                 <label for="needNewBidang" style="margin-top: 0;">Nama Bidang</label>
@@ -364,11 +372,32 @@
               <button type="button" class="btn btn-success btn-sm" id="btnSaveNeedCat">Simpan Kategori</button>
               <button type="button" class="btn btn-secondary btn-sm" id="btnCancelNeedCat">Tutup</button>
             </div>
+            <div id="needInlineCatList" class="need-inline-cat-list"></div>
           </div>
           <label for="needNamaItem">Nama Item</label>
           <input type="text" id="needNamaItem" placeholder="Contoh: Kabel XLR 10m / Baterai AA 2 pack" />
-          <label for="needJumlah">Jumlah Item</label>
-          <input type="number" id="needJumlah" min="1" step="1" value="1" inputmode="numeric" />
+          <div class="need-qty-row">
+            <div class="need-cat-col">
+              <label for="needJumlah">Jumlah Item</label>
+              <input type="number" id="needJumlah" min="1" step="1" value="1" inputmode="numeric" />
+            </div>
+            <div class="need-cat-col">
+              <label for="needSatuan">Satuan</label>
+              <select id="needSatuan" aria-label="Satuan jumlah item"></select>
+            </div>
+            <div class="need-cat-add">
+              <button type="button" class="btn btn-secondary btn-need-plus" id="btnToggleNeedAddUnit" title="Tambah Satuan Manual" aria-label="Tambah Satuan Manual">+</button>
+            </div>
+          </div>
+          <div id="wrapNeedAddUnit" class="need-inline-box hidden">
+            <div style="font-weight: 800; font-size: 12px; margin-bottom: 6px; text-transform: uppercase;">Tambah Satuan Manual</div>
+            <div id="needUnitMsg"></div>
+            <div class="need-unit-add-row">
+              <input type="text" id="needCustomSatuan" maxlength="30" placeholder="Mis: roll, botol, jam, meter, orang" />
+              <button type="button" class="btn btn-success btn-sm" id="btnSaveNeedUnit">Tambah</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnCancelNeedUnit">Tutup</button>
+            </div>
+          </div>
           <label for="needEstimasi">Estimasi Biaya (Rp, opsional)</label>
           <input type="text" id="needEstimasi" inputmode="numeric" autocomplete="off" placeholder="Opsional — mis: 150.000" />
           <div class="nominal-preview" id="needEstimasiPreview">Terbaca: Rp 0</div>
@@ -766,22 +795,53 @@
       <label for="editNeedKategori">Kategori</label><select id="editNeedKategori"></select>
       <label for="editNeedNamaItem">Nama Item</label>
       <input type="text" id="editNeedNamaItem" placeholder="Nama kebutuhan item" />
-      <div class="grid-2">
-        <div>
+      <div class="need-qty-row">
+        <div class="need-cat-col">
           <label for="editNeedJumlah">Jumlah Item</label>
           <input type="number" id="editNeedJumlah" min="1" step="1" value="1" inputmode="numeric" />
         </div>
-        <div>
-          <label for="editNeedEstimasi">Estimasi Biaya (Rp, opsional)</label>
-          <input type="text" id="editNeedEstimasi" inputmode="numeric" autocomplete="off" placeholder="0" />
-          <div class="nominal-preview" id="editNeedEstimasiPreview">Terbaca: Rp 0</div>
+        <div class="need-cat-col">
+          <label for="editNeedSatuan">Satuan</label>
+          <select id="editNeedSatuan" aria-label="Satuan jumlah item"></select>
+        </div>
+        <div class="need-cat-add">
+          <button type="button" class="btn btn-secondary btn-need-plus" id="btnToggleEditNeedAddUnit" title="Tambah Satuan Manual" aria-label="Tambah Satuan Manual">+</button>
         </div>
       </div>
+      <div id="wrapEditNeedAddUnit" class="need-inline-box hidden">
+        <div style="font-weight: 800; font-size: 12px; margin-bottom: 6px; text-transform: uppercase;">Tambah Satuan Manual</div>
+        <div id="editNeedUnitMsg"></div>
+        <div class="need-unit-add-row">
+          <input type="text" id="editNeedCustomSatuan" maxlength="30" placeholder="Mis: roll, botol, jam, meter, orang" />
+          <button type="button" class="btn btn-success btn-sm" id="btnSaveEditNeedUnit">Tambah</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnCancelEditNeedUnit">Tutup</button>
+        </div>
+      </div>
+      <label for="editNeedEstimasi">Estimasi Biaya (Rp, opsional)</label>
+      <input type="text" id="editNeedEstimasi" inputmode="numeric" autocomplete="off" placeholder="0" />
+      <div class="nominal-preview" id="editNeedEstimasiPreview">Terbaca: Rp 0</div>
       <label for="editNeedCatatan">Catatan (opsional)</label>
       <input type="text" id="editNeedCatatan" placeholder="Opsional — spesifikasi atau vendor target" />
       <div class="grid-2" style="margin-top: 8px;">
         <button type="button" class="btn btn-secondary" id="btnBatalEditNeed">Batal</button>
         <button type="button" class="btn btn-success" id="btnSimpanEditNeed">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL EDIT KATEGORI -->
+  <div id="modalEditCategory" class="modal-backdrop hidden">
+    <div class="card modal-box">
+      <h3>Ubah Kategori</h3>
+      <div id="editCatMsg"></div>
+      <input type="hidden" id="editCatId" />
+      <label for="editCatBidang">Bidang</label>
+      <input type="text" id="editCatBidang" list="listBidangDatalist" placeholder="Nama Bidang" />
+      <label for="editCatNama">Nama Kategori</label>
+      <input type="text" id="editCatNama" placeholder="Nama Kategori" />
+      <div class="grid-2" style="margin-top: 8px;">
+        <button type="button" class="btn btn-secondary" id="btnBatalEditCat">Batal</button>
+        <button type="button" class="btn btn-success" id="btnSimpanEditCat">Simpan</button>
       </div>
     </div>
   </div>

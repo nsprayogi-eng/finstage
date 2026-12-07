@@ -556,11 +556,12 @@ export function buildNeedsCsvContent(rows = []) {
     const safe = sanitizeSpreadsheetCell(val);
     return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
-  const headers = ['Nama Kebutuhan', 'Kategori', 'Jumlah', 'Estimasi Biaya', 'PIC', 'Status'];
+  const headers = ['Nama Kebutuhan', 'Kategori', 'Jumlah', 'Satuan', 'Estimasi Biaya', 'PIC', 'Status'];
   const lines = [headers.map(escapeCell).join(',')];
   for (const row of Array.isArray(rows) ? rows : []) {
     const rawJumlah = Number(row?.jumlah);
     const jumlah = Number.isFinite(rawJumlah) && rawJumlah >= 1 ? Math.floor(rawJumlah) : 1;
+    const satuan = String(row?.satuan || '').trim() || 'pcs';
     const est = Number(row?.estimasi_biaya || 0);
     const estimasi = Number.isFinite(est) && est >= 0 ? Math.round(est) : 0;
     const status = String(row?.status || '').toUpperCase() === 'COMPLETE' ? 'COMPLETE' : 'LISTED';
@@ -568,6 +569,7 @@ export function buildNeedsCsvContent(rows = []) {
       row?.nama_item ?? '',
       row?.kategori || 'Umum',
       jumlah,
+      satuan,
       estimasi,
       row?.dibuat_oleh || row?.bidang || '-',
       status

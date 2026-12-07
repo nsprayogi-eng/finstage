@@ -627,6 +627,7 @@ await testAsync('Test 9: Migrasi 0005 jumlah, filter status/kategori, card hiera
       nama_item: 'Kabel XLR, 10m',
       kategori: 'Sound System',
       jumlah: 4,
+      satuan: 'pax',
       estimasi_biaya: 250000,
       dibuat_oleh: 'PIC Produksi',
       status: 'LISTED'
@@ -645,14 +646,55 @@ await testAsync('Test 9: Migrasi 0005 jumlah, filter status/kategori, card hiera
   const csvLines = csv.slice(1).split('\r\n');
   assert.equal(
     csvLines[0],
-    'Nama Kebutuhan,Kategori,Jumlah,Estimasi Biaya,PIC,Status',
+    'Nama Kebutuhan,Kategori,Jumlah,Satuan,Estimasi Biaya,PIC,Status',
     'Header CSV Kebutuhan PIC harus sesuai urutan'
   );
-  assert.equal(csvLines[1], '"Kabel XLR, 10m",Sound System,4,250000,PIC Produksi,LISTED');
+  assert.equal(csvLines[1], '"Kabel XLR, 10m",Sound System,4,pax,250000,PIC Produksi,LISTED');
   assert.notEqual(csvLines[2][0], '=', 'Cell CSV formula harus disanitasi');
   assert.equal(
     csvLines[2],
-    `${sanitizeSpreadsheetCell('=SUM(A1:A2)')},Umum,1,0,Artis,COMPLETE`
+    `${sanitizeSpreadsheetCell('=SUM(A1:A2)')},Umum,1,pcs,0,Artis,COMPLETE`
+  );
+});
+
+await testAsync('Test 10: Migrasi 0006 satuan dropdown (pcs/pax/day + manual) serta ubah/hapus kategori', async () => {
+  const mig0006Path = path.resolve(__dirname, '../migrations/0006_add_satuan_kebutuhan.sql');
+  assert.ok(fs.existsSync(mig0006Path), 'migrations/0006_add_satuan_kebutuhan.sql harus ada');
+  const mig0006Sql = fs.readFileSync(mig0006Path, 'utf8');
+  assert.ok(
+    /ALTER\s+TABLE\s+kebutuhan_pic\s+ADD\s+COLUMN\s+satuan\s+TEXT\s+DEFAULT\s+'pcs'/i.test(mig0006Sql),
+    'Migrasi 0006 harus menambahkan kolom satuan TEXT DEFAULT \'pcs\' pada kebutuhan_pic'
+  );
+
+  const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+  assert.ok(
+    html.includes('id="needSatuan"') &&
+      html.includes('id="btnToggleNeedAddUnit"') &&
+      html.includes('id="needCustomSatuan"'),
+    'Form tambah kebutuhan harus memiliki dropdown #needSatuan dan input satuan manual'
+  );
+  assert.ok(
+    html.includes('id="editNeedSatuan"') &&
+      html.includes('id="btnToggleEditNeedAddUnit"') &&
+      html.includes('id="editNeedCustomSatuan"'),
+    'Modal edit kebutuhan harus memiliki dropdown #editNeedSatuan dan input satuan manual'
+  );
+  assert.ok(
+    html.includes('id="btnEditSelectedNeedCat"') &&
+      html.includes('id="btnDelSelectedNeedCat"') &&
+      html.includes('id="modalEditCategory"'),
+    'Halaman Kebutuhan dan Akun harus mendukung ubah/hapus kategori'
+  );
+
+  const appJs = fs.readFileSync(path.join(PUBLIC_DIR, 'js/app.js'), 'utf8');
+  assert.ok(
+    appJs.includes('DEFAULT_NEED_UNITS') &&
+      appJs.includes("'pax'") &&
+      appJs.includes("'day'") &&
+      appJs.includes('saveCustomUnit') &&
+      appJs.includes('editCategory') &&
+      appJs.includes('deleteCategory'),
+    'app.js harus mendukung daftar satuan, tambah satuan manual, dan ubah/hapus kategori'
   );
 });
 

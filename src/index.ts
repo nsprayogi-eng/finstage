@@ -11,10 +11,12 @@ import {
   handleDeleteAlokasi,
   handleDeleteBudget,
   handleDeleteCashReturn,
+  handleDeleteCategory,
   handleDeleteExpense,
   handleDeleteModal,
   handleDeleteNeed,
   handleDeleteUser,
+  handleEditCategory,
   handleEditExpense,
   handleEditNeed,
   handleGetAuditLogs,
@@ -334,6 +336,15 @@ export default {
           }
           case 'addCategory': {
             const out = await handleAddCategory(env.DB, user, req);
+            return jsonResponse(out.body, out.status, corsHeaders);
+          }
+          case 'editCategory':
+          case 'updateCategory': {
+            const out = await handleEditCategory(env.DB, user, req);
+            return jsonResponse(out.body, out.status, corsHeaders);
+          }
+          case 'deleteCategory': {
+            const out = await handleDeleteCategory(env.DB, user, req);
             return jsonResponse(out.body, out.status, corsHeaders);
           }
           case 'toggleCategory': {

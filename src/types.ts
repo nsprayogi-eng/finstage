@@ -60,6 +60,7 @@ export interface ApiRequestPayload {
   limit?: number;
   nama_item?: string;
   jumlah?: number | string;
+  satuan?: string;
   estimasi_biaya?: number | string;
   need_id?: string;
 }

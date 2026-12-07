@@ -1196,6 +1196,18 @@ describe('FinStage v10 Worker Integration Tests', () => {
     });
     expect(badQtyFloat.status).toBe(400);
 
+    const badSatuanTooLong = await apiPost({
+      action: 'addNeed',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId,
+      bidang: 'Produksi',
+      nama_item: 'Satuan Terlalu Panjang',
+      jumlah: 1,
+      satuan: 'satuan-yang-sangat-panjang-melebihi-batas'
+    });
+    expect(badSatuanTooLong.status).toBe(400);
+
     const addQtyNeed = await apiPost({
       action: 'addNeed',
       email: 'pic.produksi@konser.id',
@@ -1205,12 +1217,14 @@ describe('FinStage v10 Worker Integration Tests', () => {
       kategori: 'Panggung & Rigging',
       nama_item: 'Mic Wireless Set',
       jumlah: 3,
+      satuan: 'pax',
       estimasi_biaya: 600_000,
-      catatan: '3 unit'
+      catatan: '3 pax'
     });
     expect(addQtyNeed.status).toBe(200);
     const needQtyId = addQtyNeed.json.id as string;
-    expect((addQtyNeed.json.need as { jumlah: number }).jumlah).toBe(3);
+    expect((addQtyNeed.json.need as { jumlah: number; satuan: string }).jumlah).toBe(3);
+    expect((addQtyNeed.json.need as { jumlah: number; satuan: string }).satuan).toBe('pax');
 
     const editNeedPatch = await apiPost(
       {
@@ -1222,14 +1236,16 @@ describe('FinStage v10 Worker Integration Tests', () => {
         kategori: 'Sound System & Lighting',
         nama_item: 'Mic Wireless Pro',
         jumlah: 5,
+        satuan: 'day',
         estimasi_biaya: 750_000,
-        catatan: 'Upgrade 5 unit'
+        catatan: 'Upgrade 5 day'
       },
       { method: 'PATCH' }
     );
     expect(editNeedPatch.status).toBe(200);
     expect(editNeedPatch.json.ok).toBe(true);
-    expect((editNeedPatch.json.need as { jumlah: number; nama_item: string }).jumlah).toBe(5);
+    expect((editNeedPatch.json.need as { jumlah: number; satuan: string; nama_item: string }).jumlah).toBe(5);
+    expect((editNeedPatch.json.need as { jumlah: number; satuan: string; nama_item: string }).satuan).toBe('day');
     expect((editNeedPatch.json.need as { jumlah: number; nama_item: string }).nama_item).toBe(
       'Mic Wireless Pro'
     );
@@ -1271,15 +1287,18 @@ describe('FinStage v10 Worker Integration Tests', () => {
     const bootNeedsAfterEdit = bootAfterEdit.json.needs as Array<{
       id: string;
       jumlah: number;
+      satuan: string;
       nama_item: string;
       estimasi_biaya: number;
     }>;
     const editedItem = bootNeedsAfterEdit.find((n) => n.id === needQtyId);
     expect(editedItem?.jumlah).toBe(5);
+    expect(editedItem?.satuan).toBe('day');
     expect(editedItem?.nama_item).toBe('Mic Wireless Pro');
     expect(editedItem?.estimasi_biaya).toBe(750_000);
     const defaultQtyItem = bootNeedsAfterEdit.find((n) => n.id === needProdAdminId);
     expect(defaultQtyItem?.jumlah).toBe(1);
+    expect(defaultQtyItem?.satuan).toBe('pcs');
 
     // Event Lock: locked event rejects addNeed, editNeed, toggleNeed, deleteNeed -> 403
     await apiPost({
@@ -1422,6 +1441,141 @@ describe('FinStage v10 Worker Integration Tests', () => {
     });
     expect(dupInactive.status).toBe(409);
     expect(String(dupInactive.json.error || '').toLowerCase()).toContain('nonaktif');
+
+    // Reactivate, add a need + expense using that category, then test editCategory sync & PIC isolation
+    await apiPost({
+      action: 'toggleCategory',
+      email: 'admin@finstage.id',
+      token: adminToken,
+      id: createdCatId,
+      aktif: 'ya'
+    });
+
+    const needUsingCat = await apiPost({
+      action: 'addNeed',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId,
+      bidang: 'Produksi',
+      kategori: 'Rigging Tambahan',
+      nama_item: 'Chain Hoist',
+      jumlah: 2,
+      satuan: 'unit'
+    });
+    expect(needUsingCat.status).toBe(200);
+
+    await apiPost({
+      action: 'addAlokasi',
+      email: 'admin@finstage.id',
+      token: adminToken,
+      event_id: eventId,
+      tanggal: '2026-12-20',
+      bidang: 'Produksi',
+      nominal: 500_000,
+      catatan: 'Modal Test'
+    });
+    await apiPost({
+      action: 'addExpense',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId,
+      tanggal: '2026-12-21',
+      bidang: 'Produksi',
+      kategori: 'Rigging Tambahan',
+      nominal: 100_000,
+      dibayar_dari: 'Kas PIC'
+    });
+
+    // PIC cannot edit or delete category belonging to Dekorasi -> 403
+    const dekorasiCat = cats.find((c) => c.bidang === 'Dekorasi');
+    expect(dekorasiCat?.id).toBeGreaterThan(0);
+    const picEditOtherFail = await apiPost({
+      action: 'editCategory',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      id: dekorasiCat!.id,
+      kategori: 'Hacked'
+    });
+    expect(picEditOtherFail.status).toBe(403);
+
+    const picDeleteOtherFail = await apiPost({
+      action: 'deleteCategory',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      id: dekorasiCat!.id
+    });
+    expect(picDeleteOtherFail.status).toBe(403);
+
+    // PIC edits own bidang category -> 200 and cascades rename to kebutuhan_pic and expenses
+    const picEditOwnCat = await apiPost({
+      action: 'editCategory',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      id: createdCatId,
+      bidang: 'Produksi',
+      kategori: 'Rigging & Truss Pro'
+    });
+    expect(picEditOwnCat.status).toBe(200);
+    expect(picEditOwnCat.json.kategori).toBe('Rigging & Truss Pro');
+
+    const bootAfterCatEdit = await apiPost({
+      action: 'getBootstrap',
+      email: 'admin@finstage.id',
+      token: adminToken,
+      event_id: eventId
+    });
+    const editedNeedCat = (
+      bootAfterCatEdit.json.needs as Array<{ id: string; kategori: string }>
+    ).find((n) => n.id === (needUsingCat.json.id as string));
+    expect(editedNeedCat?.kategori).toBe('Rigging & Truss Pro');
+    const editedExpCat = (bootAfterCatEdit.json.expenses as Array<{ kategori: string }>).find(
+      (e) => e.kategori === 'Rigging & Truss Pro'
+    );
+    expect(editedExpCat?.kategori).toBe('Rigging & Truss Pro');
+
+    // Duplicate rename returns 409
+    const picDupRename = await apiPost({
+      action: 'editCategory',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      id: createdCatId,
+      bidang: 'Produksi',
+      kategori: 'Panggung & Rigging'
+    });
+    expect(picDupRename.status).toBe(409);
+
+    // PIC deletes own category -> 200
+    const picDelOwnCat = await apiPost({
+      action: 'deleteCategory',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      id: createdCatId
+    });
+    expect(picDelOwnCat.status).toBe(200);
+
+    // Locked event blocks editCategory and deleteCategory -> 403
+    await apiPost({
+      action: 'setEventStatus',
+      email: 'admin@finstage.id',
+      token: adminToken,
+      event_id: eventId,
+      status: 'selesai'
+    });
+    const lockEditCat = await apiPost({
+      action: 'editCategory',
+      email: 'admin@finstage.id',
+      token: adminToken,
+      id: dekorasiCat!.id,
+      kategori: 'Locked'
+    });
+    expect(lockEditCat.status).toBe(403);
+    const lockDelCat = await apiPost({
+      action: 'deleteCategory',
+      email: 'admin@finstage.id',
+      token: adminToken,
+      id: dekorasiCat!.id
+    });
+    expect(lockDelCat.status).toBe(403);
   });
 
   it('protects Super Admin admin@finstage.id, blocks admin self-lockout, and supports toggleUserStatus and deleteUser', async () => {

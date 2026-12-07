@@ -20,6 +20,7 @@ export interface NeedRecord {
   kategori: string;
   nama_item: string;
   jumlah: number;
+  satuan: string;
   estimasi_biaya: number;
   status: 'LISTED' | 'COMPLETE';
   expense_id: string;
@@ -472,7 +473,8 @@ export async function handleGetBootstrap(
         ? db
             .prepare(
               `SELECT id, event_id, bidang, kategori, nama_item, COALESCE(jumlah, 1) AS jumlah,
-                      estimasi_biaya, status, expense_id, catatan, dibuat_oleh, dibuat
+                      COALESCE(NULLIF(satuan, ''), 'pcs') AS satuan, estimasi_biaya, status,
+                      expense_id, catatan, dibuat_oleh, dibuat
                FROM kebutuhan_pic
                WHERE event_id = ?
                ORDER BY CASE WHEN status = 'LISTED' THEN 0 ELSE 1 END ASC, dibuat DESC`
@@ -482,7 +484,8 @@ export async function handleGetBootstrap(
         : db
             .prepare(
               `SELECT id, event_id, bidang, kategori, nama_item, COALESCE(jumlah, 1) AS jumlah,
-                      estimasi_biaya, status, expense_id, catatan, dibuat_oleh, dibuat
+                      COALESCE(NULLIF(satuan, ''), 'pcs') AS satuan, estimasi_biaya, status,
+                      expense_id, catatan, dibuat_oleh, dibuat
                FROM kebutuhan_pic
                WHERE event_id = ? AND bidang = ? COLLATE NOCASE
                ORDER BY CASE WHEN status = 'LISTED' THEN 0 ELSE 1 END ASC, dibuat DESC`
@@ -1722,6 +1725,174 @@ export async function handleToggleCategory(
   return { status: 200, body: { ok: true } };
 }
 
+export async function handleEditCategory(
+  db: D1Database,
+  user: UserRecord,
+  req: ApiRequestPayload
+): Promise<HandlerResult> {
+  const catId = Number(req.id || req.rowIndex || 0);
+  if (!Number.isInteger(catId) || catId < 1) {
+    return { status: 400, body: { ok: false, error: 'ID kategori tidak valid.' } };
+  }
+
+  const existing = await db
+    .prepare(`SELECT id, event_id, bidang, kategori, aktif FROM categories WHERE id = ?`)
+    .bind(catId)
+    .first<{ id: number; event_id: string; bidang: string; kategori: string; aktif: string }>();
+
+  if (!existing) {
+    return { status: 404, body: { ok: false, error: 'Kategori tidak ditemukan.' } };
+  }
+
+  const access = await getEventAccess(db, user, existing.event_id);
+  if (!access.ok) return access.result;
+  const lockErr = assertEventWritable(access.event);
+  if (lockErr) return lockErr;
+
+  if (
+    user.peran !== 'admin' &&
+    existing.bidang.trim().toLowerCase() !== user.bidang.trim().toLowerCase()
+  ) {
+    return {
+      status: 403,
+      body: { ok: false, error: 'Akses ditolak: kategori milik bidang lain.' }
+    };
+  }
+
+  if (
+    user.peran !== 'admin' &&
+    req.bidang !== undefined &&
+    String(req.bidang).trim() !== '' &&
+    String(req.bidang).trim().toLowerCase() !== user.bidang.trim().toLowerCase()
+  ) {
+    return {
+      status: 403,
+      body: {
+        ok: false,
+        error: 'Akses ditolak: PIC hanya dapat mengubah kategori untuk bidangnya sendiri.'
+      }
+    };
+  }
+
+  const bidang =
+    user.peran === 'admin' && req.bidang !== undefined && String(req.bidang).trim()
+      ? String(req.bidang).trim().slice(0, 100)
+      : existing.bidang.trim();
+  const kategori =
+    req.kategori !== undefined
+      ? String(req.kategori).trim().slice(0, 100)
+      : existing.kategori.trim();
+
+  if (!bidang || !kategori) {
+    return { status: 400, body: { ok: false, error: 'Nama bidang dan nama kategori wajib diisi.' } };
+  }
+
+  const dup = await db
+    .prepare(
+      `SELECT id
+       FROM categories
+       WHERE event_id = ? AND bidang = ? COLLATE NOCASE AND kategori = ? COLLATE NOCASE AND id != ?`
+    )
+    .bind(existing.event_id, bidang, kategori, catId)
+    .first<{ id: number }>();
+
+  if (dup) {
+    return {
+      status: 409,
+      body: { ok: false, error: 'Kategori tersebut sudah ada di bidang ini.' }
+    };
+  }
+
+  const stmts: D1PreparedStatement[] = [
+    db
+      .prepare(`UPDATE categories SET bidang = ?, kategori = ? WHERE id = ?`)
+      .bind(bidang, kategori, catId),
+    db
+      .prepare(
+        `UPDATE kebutuhan_pic
+         SET bidang = ?, kategori = ?
+         WHERE event_id = ? AND bidang = ? COLLATE NOCASE AND kategori = ? COLLATE NOCASE`
+      )
+      .bind(bidang, kategori, existing.event_id, existing.bidang, existing.kategori)
+  ];
+
+  if (bidang.toLowerCase() === existing.bidang.trim().toLowerCase()) {
+    stmts.push(
+      db
+        .prepare(
+          `UPDATE expenses
+           SET kategori = ?
+           WHERE event_id = ? AND bidang = ? COLLATE NOCASE AND kategori = ? COLLATE NOCASE`
+        )
+        .bind(kategori, existing.event_id, existing.bidang, existing.kategori)
+    );
+  }
+
+  await db.batch(stmts);
+
+  await logAudit(db, {
+    eventId: existing.event_id,
+    actorEmail: user.email,
+    action: 'editCategory',
+    targetId: String(catId),
+    detail: {
+      old_bidang: existing.bidang,
+      old_kategori: existing.kategori,
+      bidang,
+      kategori
+    }
+  });
+
+  return { status: 200, body: { ok: true, id: catId, bidang, kategori } };
+}
+
+export async function handleDeleteCategory(
+  db: D1Database,
+  user: UserRecord,
+  req: ApiRequestPayload
+): Promise<HandlerResult> {
+  const catId = Number(req.id || req.rowIndex || 0);
+  if (!Number.isInteger(catId) || catId < 1) {
+    return { status: 400, body: { ok: false, error: 'ID kategori tidak valid.' } };
+  }
+
+  const existing = await db
+    .prepare(`SELECT id, event_id, bidang, kategori, aktif FROM categories WHERE id = ?`)
+    .bind(catId)
+    .first<{ id: number; event_id: string; bidang: string; kategori: string; aktif: string }>();
+
+  if (!existing) {
+    return { status: 404, body: { ok: false, error: 'Kategori tidak ditemukan.' } };
+  }
+
+  const access = await getEventAccess(db, user, existing.event_id);
+  if (!access.ok) return access.result;
+  const lockErr = assertEventWritable(access.event);
+  if (lockErr) return lockErr;
+
+  if (
+    user.peran !== 'admin' &&
+    existing.bidang.trim().toLowerCase() !== user.bidang.trim().toLowerCase()
+  ) {
+    return {
+      status: 403,
+      body: { ok: false, error: 'Akses ditolak: kategori milik bidang lain.' }
+    };
+  }
+
+  await db.prepare(`DELETE FROM categories WHERE id = ?`).bind(catId).run();
+
+  await logAudit(db, {
+    eventId: existing.event_id,
+    actorEmail: user.email,
+    action: 'deleteCategory',
+    targetId: String(catId),
+    detail: { bidang: existing.bidang, kategori: existing.kategori }
+  });
+
+  return { status: 200, body: { ok: true, id: catId } };
+}
+
 export async function handleGetUsers(db: D1Database, user: UserRecord): Promise<HandlerResult> {
   if (user.peran !== 'admin') {
     return { status: 403, body: { ok: false, error: 'Hanya admin.' } };
@@ -2353,6 +2524,20 @@ function parseNeedJumlah(raw: unknown): { ok: true; value: number } | { ok: fals
   return { ok: true, value: num };
 }
 
+function parseNeedSatuan(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: 'pcs' };
+  }
+  const clean = String(raw).trim();
+  if (!clean) {
+    return { ok: true, value: 'pcs' };
+  }
+  if (clean.length > 30) {
+    return { ok: false, error: 'Satuan maksimal 30 karakter.' };
+  }
+  return { ok: true, value: clean };
+}
+
 export async function handleAddNeed(
   db: D1Database,
   user: UserRecord,
@@ -2390,6 +2575,12 @@ export async function handleAddNeed(
   }
   const jumlah = parsedJumlah.value;
 
+  const parsedSatuan = parseNeedSatuan(req.satuan);
+  if (!parsedSatuan.ok) {
+    return { status: 400, body: { ok: false, error: parsedSatuan.error } };
+  }
+  const satuan = parsedSatuan.value;
+
   let estimasiBiaya = 0;
   if (
     req.estimasi_biaya !== undefined &&
@@ -2420,10 +2611,22 @@ export async function handleAddNeed(
   await db
     .prepare(
       `INSERT INTO kebutuhan_pic
-       (id, event_id, bidang, kategori, nama_item, jumlah, estimasi_biaya, status, expense_id, catatan, dibuat_oleh, dibuat)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'LISTED', '', ?, ?, ?)`
+       (id, event_id, bidang, kategori, nama_item, jumlah, satuan, estimasi_biaya, status, expense_id, catatan, dibuat_oleh, dibuat)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'LISTED', '', ?, ?, ?)`
     )
-    .bind(id, eid, bidang, kategori, namaItem, jumlah, estimasiBiaya, catatan, dibuatOleh, dibuat)
+    .bind(
+      id,
+      eid,
+      bidang,
+      kategori,
+      namaItem,
+      jumlah,
+      satuan,
+      estimasiBiaya,
+      catatan,
+      dibuatOleh,
+      dibuat
+    )
     .run();
 
   await logAudit(db, {
@@ -2431,7 +2634,7 @@ export async function handleAddNeed(
     actorEmail: user.email,
     action: 'addNeed',
     targetId: id,
-    detail: { bidang, kategori, nama_item: namaItem, jumlah, estimasi_biaya: estimasiBiaya }
+    detail: { bidang, kategori, nama_item: namaItem, jumlah, satuan, estimasi_biaya: estimasiBiaya }
   });
 
   const need: NeedRecord = {
@@ -2441,6 +2644,7 @@ export async function handleAddNeed(
     kategori,
     nama_item: namaItem,
     jumlah,
+    satuan,
     estimasi_biaya: estimasiBiaya,
     status: 'LISTED',
     expense_id: '',
@@ -2465,7 +2669,8 @@ export async function handleEditNeed(
   const existing = await db
     .prepare(
       `SELECT id, event_id, bidang, kategori, nama_item, COALESCE(jumlah, 1) AS jumlah,
-              estimasi_biaya, status, expense_id, catatan, dibuat_oleh, dibuat
+              COALESCE(NULLIF(satuan, ''), 'pcs') AS satuan, estimasi_biaya, status,
+              expense_id, catatan, dibuat_oleh, dibuat
        FROM kebutuhan_pic
        WHERE id = ?`
     )
@@ -2531,6 +2736,15 @@ export async function handleEditNeed(
     jumlah = parsedJumlah.value;
   }
 
+  let satuan = String(existing.satuan || '').trim() || 'pcs';
+  if (req.satuan !== undefined) {
+    const parsedSatuan = parseNeedSatuan(req.satuan);
+    if (!parsedSatuan.ok) {
+      return { status: 400, body: { ok: false, error: parsedSatuan.error } };
+    }
+    satuan = parsedSatuan.value;
+  }
+
   let estimasiBiaya = Number(existing.estimasi_biaya || 0);
   if (req.estimasi_biaya !== undefined) {
     if (req.estimasi_biaya === null || String(req.estimasi_biaya).trim() === '') {
@@ -2553,10 +2767,10 @@ export async function handleEditNeed(
   await db
     .prepare(
       `UPDATE kebutuhan_pic
-       SET bidang = ?, kategori = ?, nama_item = ?, jumlah = ?, estimasi_biaya = ?, catatan = ?
+       SET bidang = ?, kategori = ?, nama_item = ?, jumlah = ?, satuan = ?, estimasi_biaya = ?, catatan = ?
        WHERE id = ?`
     )
-    .bind(bidang, kategori, namaItem, jumlah, estimasiBiaya, catatan, id)
+    .bind(bidang, kategori, namaItem, jumlah, satuan, estimasiBiaya, catatan, id)
     .run();
 
   await logAudit(db, {
@@ -2564,7 +2778,7 @@ export async function handleEditNeed(
     actorEmail: user.email,
     action: 'editNeed',
     targetId: id,
-    detail: { bidang, kategori, nama_item: namaItem, jumlah, estimasi_biaya: estimasiBiaya }
+    detail: { bidang, kategori, nama_item: namaItem, jumlah, satuan, estimasi_biaya: estimasiBiaya }
   });
 
   const need: NeedRecord = {
@@ -2573,6 +2787,7 @@ export async function handleEditNeed(
     kategori,
     nama_item: namaItem,
     jumlah,
+    satuan,
     estimasi_biaya: estimasiBiaya,
     catatan
   };

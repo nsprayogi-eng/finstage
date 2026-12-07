@@ -894,11 +894,19 @@ function enterEventApp(shouldFetch, initialTab = 'beranda', replaceRoute = false
   showMsg('needMsg', '', 'info');
   showMsg('needListMsg', '', 'info');
   showMsg('needCatMsg', '', 'info');
+  showMsg('needUnitMsg', '', 'info');
   $('wrapNeedAddCat').classList.add('hidden');
+  $('needSelectedCatActions').classList.add('hidden');
+  $('needEditCatId').value = '';
+  $('needCatFormTitle').textContent = 'Tambah Kategori / Bidang Baru';
+  $('btnSaveNeedCat').textContent = 'Simpan Kategori';
   $('needNewBidang').value = '';
   $('needNewKategori').value = '';
+  $('wrapNeedAddUnit').classList.add('hidden');
+  $('needCustomSatuan').value = '';
   $('needNamaItem').value = '';
   $('needJumlah').value = '1';
+  populateNeedSatuanDropdown('needSatuan', 'pcs');
   $('needCatatan').value = '';
   setNominalValue('needEstimasi', 'needEstimasiPreview', 0);
   state.needFilterStatus = 'semua';
@@ -1064,6 +1072,10 @@ window.addEventListener('popstate', () => {
   }
   if (!$('modalEditNeed').classList.contains('hidden')) {
     closeModal('modalEditNeed', true);
+    return;
+  }
+  if (!$('modalEditCategory').classList.contains('hidden')) {
+    closeModal('modalEditCategory', true);
     return;
   }
   if (!$('modalReimb').classList.contains('hidden')) {
@@ -1746,8 +1758,12 @@ function setActiveNeed(need) {
     return;
   }
   const qty = Math.max(1, Number.parseInt(String(need.jumlah ?? 1), 10) || 1);
+  const satuan = String(need.satuan || '').trim() || 'pcs';
+  const showQty = qty > 1 || satuan.toLowerCase() !== 'pcs';
   state.activeNeedId = need.id;
-  state.activeNeedName = qty > 1 ? `${need.nama_item || need.id} (${qty}x)` : (need.nama_item || need.id);
+  state.activeNeedName = showQty
+    ? `${need.nama_item || need.id} (${qty} ${satuan})`
+    : (need.nama_item || need.id);
   $('activeNeedBannerText').textContent = `Membelanjakan kebutuhan: ${state.activeNeedName}`;
   $('activeNeedBanner').classList.remove('hidden');
 }
@@ -1763,6 +1779,93 @@ $('btnCancelActiveNeed').addEventListener('click', () => {
   clearActiveNeed();
   showMsg('addMsg', 'Tautan item kebutuhan dibatalkan.', 'info');
 });
+
+const DEFAULT_NEED_UNITS = [
+  'pcs',
+  'pax',
+  'day',
+  'unit',
+  'set',
+  'pack',
+  'box',
+  'lusin',
+  'meter',
+  'roll',
+  'jam',
+  'orang',
+  'ls'
+];
+const CUSTOM_UNITS_STORAGE_KEY = 'finstage_custom_units';
+const CUSTOM_UNIT_SENTINEL = '__custom__';
+
+function readCustomUnits() {
+  try {
+    const raw = readStore(CUSTOM_UNITS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const item of parsed) {
+      const clean = String(item || '').trim().slice(0, 30);
+      if (!clean || clean === CUSTOM_UNIT_SENTINEL) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(clean);
+    }
+    return out;
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveCustomUnit(raw) {
+  const clean = String(raw || '').trim().slice(0, 30);
+  if (!clean || clean === CUSTOM_UNIT_SENTINEL) return '';
+  const defaultsMap = new Map(DEFAULT_NEED_UNITS.map((u) => [u.toLowerCase(), u]));
+  if (defaultsMap.has(clean.toLowerCase())) {
+    return defaultsMap.get(clean.toLowerCase());
+  }
+  const existing = readCustomUnits();
+  const matched = existing.find((u) => u.toLowerCase() === clean.toLowerCase());
+  if (matched) return matched;
+  existing.push(clean);
+  writeStore(CUSTOM_UNITS_STORAGE_KEY, JSON.stringify(existing));
+  return clean;
+}
+
+function collectNeedUnits(extraUnit = '') {
+  const seen = new Map();
+  const addUnit = (raw) => {
+    const clean = String(raw || '').trim().slice(0, 30);
+    if (!clean || clean === CUSTOM_UNIT_SENTINEL) return;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) seen.set(key, clean);
+  };
+  DEFAULT_NEED_UNITS.forEach(addUnit);
+  readCustomUnits().forEach(addUnit);
+  (state.needs || []).forEach((n) => addUnit(n.satuan));
+  if (extraUnit) addUnit(extraUnit);
+  return [...seen.values()];
+}
+
+function populateNeedSatuanDropdown(selectId, preferredValue = 'pcs') {
+  const select = $(selectId);
+  if (!select) return;
+  const preferredClean = String(preferredValue || '').trim().slice(0, 30) || 'pcs';
+  const units = collectNeedUnits(
+    preferredClean !== CUSTOM_UNIT_SENTINEL ? preferredClean : ''
+  );
+  select.innerHTML =
+    units.map((u) => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('') +
+    `<option value="${CUSTOM_UNIT_SENTINEL}">+ Tambah satuan manual...</option>`;
+  const matched =
+    preferredClean !== CUSTOM_UNIT_SENTINEL
+      ? units.find((u) => u.toLowerCase() === preferredClean.toLowerCase())
+      : null;
+  select.value = matched || units[0] || 'pcs';
+  select.dataset.prevVal = select.value;
+}
 
 function collectKnownBidangs() {
   const seen = new Map();
@@ -1783,8 +1886,143 @@ function collectKnownBidangs() {
   return [...seen.values()];
 }
 
+function findSelectedNeedCategoryObj() {
+  const bidang = ($('needBidang').value || '').trim().toLowerCase();
+  const kat = ($('needKategori').value || '').trim().toLowerCase();
+  if (!bidang || !kat) return null;
+  return (
+    (state.categories || []).find(
+      (c) =>
+        c.aktif === 'ya' &&
+        c.bidang.trim().toLowerCase() === bidang &&
+        c.kategori.trim().toLowerCase() === kat
+    ) || null
+  );
+}
+
+function syncNeedSelectedCatActions() {
+  const wrap = $('needSelectedCatActions');
+  if (!wrap) return;
+  const isLocked = Boolean(state.dashboard && state.dashboard.eventStatus === 'selesai');
+  const isAdmin = Boolean(state.user && state.user.peran === 'admin');
+  const myBidangKey = String((state.user && state.user.bidang) || '').trim().toLowerCase();
+  const selectedCat = findSelectedNeedCategoryObj();
+  const canManage =
+    Boolean(selectedCat) &&
+    !isLocked &&
+    (isAdmin || selectedCat.bidang.trim().toLowerCase() === myBidangKey);
+  wrap.classList.toggle('hidden', !canManage);
+  if (canManage && $('needSelectedCatLabel')) {
+    $('needSelectedCatLabel').textContent = `Kategori: ${selectedCat.kategori}`;
+  }
+}
+
+function renderNeedInlineCatList() {
+  const box = $('needInlineCatList');
+  if (!box) return;
+  const isLocked = Boolean(state.dashboard && state.dashboard.eventStatus === 'selesai');
+  const isAdmin = Boolean(state.user && state.user.peran === 'admin');
+  const myBidangKey = String((state.user && state.user.bidang) || '').trim().toLowerCase();
+  const targetBidang = (($('needNewBidang').value || $('needBidang').value) || '')
+    .trim()
+    .toLowerCase();
+  const items = (state.categories || []).filter(
+    (c) =>
+      c.aktif === 'ya' &&
+      (!targetBidang || c.bidang.trim().toLowerCase() === targetBidang) &&
+      (isAdmin || c.bidang.trim().toLowerCase() === myBidangKey)
+  );
+  if (!items.length) {
+    box.innerHTML = '<span class="muted">Belum ada kategori aktif pada bidang ini.</span>';
+    return;
+  }
+  box.innerHTML = items
+    .map((c) => {
+      const catId = c.id || c.rowIndex;
+      const btns = !isLocked
+        ? `<div style="display:flex; gap:6px; flex-wrap:wrap;">
+             <button type="button" class="btn btn-secondary btn-sm btn-inline-edit-cat" data-id="${escapeHtml(String(catId))}">Ubah</button>
+             <button type="button" class="btn btn-danger btn-sm btn-inline-del-cat" data-id="${escapeHtml(String(catId))}">Hapus</button>
+           </div>`
+        : '';
+      return `
+        <div class="need-inline-cat-item">
+          <span><strong>${escapeHtml(c.kategori)}</strong> <span class="muted">(${escapeHtml(c.bidang)})</span></span>
+          ${btns}
+        </div>`;
+    })
+    .join('');
+
+  box.querySelectorAll('.btn-inline-edit-cat').forEach((b) => {
+    b.addEventListener('click', () => {
+      const idNum = Number(b.dataset.id);
+      const found = (state.categories || []).find((c) => Number(c.id || c.rowIndex) === idNum);
+      if (found) openNeedCatEditor(found);
+    });
+  });
+  box.querySelectorAll('.btn-inline-del-cat').forEach((b) => {
+    b.addEventListener('click', () => deleteCategoryById(Number(b.dataset.id), 'needCatMsg'));
+  });
+}
+
+function openNeedCatEditor(catObj = null) {
+  const wrap = $('wrapNeedAddCat');
+  const isAdmin = Boolean(state.user && state.user.peran === 'admin');
+  wrap.classList.remove('hidden');
+  showMsg('needCatMsg', '', 'info');
+  if (catObj && (catObj.id || catObj.rowIndex)) {
+    $('needEditCatId').value = String(catObj.id || catObj.rowIndex);
+    $('needCatFormTitle').textContent = 'Ubah Kategori';
+    $('btnSaveNeedCat').textContent = 'Simpan Perubahan';
+    $('needNewBidang').value = catObj.bidang || '';
+    $('needNewBidang').disabled = !isAdmin;
+    $('needNewKategori').value = catObj.kategori || '';
+    $('needNewKategori').focus();
+  } else {
+    $('needEditCatId').value = '';
+    $('needCatFormTitle').textContent = 'Tambah Kategori / Bidang Baru';
+    $('btnSaveNeedCat').textContent = 'Simpan Kategori';
+    $('needNewBidang').value = isAdmin
+      ? $('needBidang').value || ''
+      : ((state.user && state.user.bidang) || '');
+    $('needNewBidang').disabled = !isAdmin;
+    $('needNewKategori').value = '';
+    if (isAdmin && !$('needNewBidang').value.trim()) {
+      $('needNewBidang').focus();
+    } else {
+      $('needNewKategori').focus();
+    }
+  }
+  renderNeedInlineCatList();
+}
+
+async function deleteCategoryById(catId, msgTargetId = 'needMsg') {
+  const found = (state.categories || []).find((c) => Number(c.id || c.rowIndex) === Number(catId));
+  const label = found ? `${found.kategori} (${found.bidang})` : `#${catId}`;
+  const ok = await showConfirmModal(
+    'Hapus Kategori',
+    `Hapus kategori "${label}" dari event ini? Transaksi & kebutuhan yang sudah tercatat tidak ikut terhapus.`,
+    'Ya, Hapus',
+    true
+  );
+  if (!ok) return;
+  try {
+    showMsg(msgTargetId, '', 'info');
+    await apiCall('deleteCategory', { id: Number(catId), rowIndex: Number(catId) });
+    if ($('needEditCatId') && Number($('needEditCatId').value) === Number(catId)) {
+      $('needEditCatId').value = '';
+      $('wrapNeedAddCat').classList.add('hidden');
+    }
+    showGameToast('KATEGORI DIHAPUS!', 'coin');
+    await refreshBootstrap();
+  } catch (err) {
+    showMsg(msgTargetId, err.message, 'danger');
+  }
+}
+
 function populateNeedKategoriDropdown() {
   const bidang = ($('needBidang').value || '').trim().toLowerCase();
+  const prevKat = $('needKategori').value || '';
   const list = (state.categories || [])
     .filter((c) => c.aktif === 'ya' && c.bidang.trim().toLowerCase() === bidang)
     .map((c) => c.kategori);
@@ -1792,6 +2030,14 @@ function populateNeedKategoriDropdown() {
   $('needKategori').innerHTML =
     `<option value="">-- Tanpa Kategori (Opsional) --</option>` +
     unique.map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('');
+  if (prevKat) {
+    const matched = unique.find((k) => k.trim().toLowerCase() === prevKat.trim().toLowerCase());
+    if (matched) $('needKategori').value = matched;
+  }
+  syncNeedSelectedCatActions();
+  if (!$('wrapNeedAddCat').classList.contains('hidden')) {
+    renderNeedInlineCatList();
+  }
 }
 
 function getVisibleNeeds() {
@@ -1916,6 +2162,7 @@ function populateNeedDropdowns() {
 
   populateNeedKategoriDropdown();
   populateNeedFilterKategoriDropdown();
+  populateNeedSatuanDropdown('needSatuan', ($('needSatuan') && $('needSatuan').value) || 'pcs');
 }
 
 $('needBidang').addEventListener('change', populateNeedKategoriDropdown);
@@ -1957,7 +2204,11 @@ function startShoppingFromNeed(needId) {
     $('inpTanggal').value = todayStr();
   }
   const qty = Math.max(1, Number.parseInt(String(item.jumlah ?? 1), 10) || 1);
-  $('inpKeterangan').value = qty > 1 ? `${item.nama_item || ''} (${qty}x)` : (item.nama_item || '');
+  const satuan = String(item.satuan || '').trim() || 'pcs';
+  const showQty = qty > 1 || satuan.toLowerCase() !== 'pcs';
+  $('inpKeterangan').value = showQty
+    ? `${item.nama_item || ''} (${qty} ${satuan})`
+    : (item.nama_item || '');
   if (Number(item.estimasi_biaya || 0) > 0) {
     setNominalValue('inpNominal', 'inpNominalPreview', item.estimasi_biaya);
   } else {
@@ -1996,6 +2247,7 @@ function openEditNeedModal(needId) {
 
   const isAdmin = Boolean(state.user && state.user.peran === 'admin');
   showMsg('editNeedMsg', '', 'info');
+  showMsg('editNeedUnitMsg', '', 'info');
   $('editNeedId').value = item.id;
 
   if (isAdmin) {
@@ -2022,6 +2274,9 @@ function openEditNeedModal(needId) {
   populateEditNeedKategoriDropdown(item.kategori || '');
   $('editNeedNamaItem').value = item.nama_item || '';
   $('editNeedJumlah').value = String(Math.max(1, Number.parseInt(String(item.jumlah ?? 1), 10) || 1));
+  populateNeedSatuanDropdown('editNeedSatuan', String(item.satuan || '').trim() || 'pcs');
+  $('wrapEditNeedAddUnit').classList.add('hidden');
+  $('editNeedCustomSatuan').value = '';
   setNominalValue('editNeedEstimasi', 'editNeedEstimasiPreview', item.estimasi_biaya || 0);
   $('editNeedCatatan').value = item.catatan || '';
   openModal('modalEditNeed');
@@ -2039,6 +2294,9 @@ $('btnSimpanEditNeed').addEventListener('click', async () => {
   const nama_item = $('editNeedNamaItem').value.trim();
   const rawJumlah = $('editNeedJumlah').value.trim();
   const jumlah = rawJumlah === '' ? 1 : Number(rawJumlah);
+  const rawSatuan = $('editNeedSatuan').value;
+  const satuan =
+    rawSatuan === CUSTOM_UNIT_SENTINEL ? 'pcs' : String(rawSatuan || '').trim() || 'pcs';
   const estimasi_biaya = parseNominal($('editNeedEstimasi').value);
   const catatan = $('editNeedCatatan').value.trim();
 
@@ -2047,6 +2305,9 @@ $('btnSimpanEditNeed').addEventListener('click', async () => {
   }
   if (!Number.isInteger(jumlah) || jumlah < 1) {
     return showMsg('editNeedMsg', 'Jumlah item harus berupa bilangan bulat minimal 1.', 'danger');
+  }
+  if (satuan.length > 30) {
+    return showMsg('editNeedMsg', 'Satuan maksimal 30 karakter.', 'danger');
   }
 
   try {
@@ -2058,6 +2319,7 @@ $('btnSimpanEditNeed').addEventListener('click', async () => {
       kategori,
       nama_item,
       jumlah,
+      satuan,
       estimasi_biaya,
       catatan
     });
@@ -2095,6 +2357,7 @@ function renderNeeds() {
   $('btnTambahNeed').disabled = isLocked;
   $('filterNeedBidang').classList.remove('hidden');
   populateNeedFilterKategoriDropdown();
+  syncNeedSelectedCatActions();
 
   if (isAdmin) {
     const byBidang = new Map();
@@ -2149,6 +2412,7 @@ function renderNeeds() {
         .map((n) => {
           const isDone = n.status === 'COMPLETE';
           const qty = Math.max(1, Number.parseInt(String(n.jumlah ?? 1), 10) || 1);
+          const satuan = String(n.satuan || '').trim() || 'pcs';
           const statusPill = isDone
             ? '<span class="pill pill-ok">COMPLETE</span>'
             : '<span class="pill pill-warn">LISTED</span>';
@@ -2183,7 +2447,7 @@ function renderNeeds() {
               </div>
               <div class="need-card-meta">
                 <span>${bidangLabel} • ${kategoriLabel}</span>
-                <span class="need-qty-badge">${qty} item</span>
+                <span class="need-qty-badge">${qty} ${escapeHtml(satuan)}</span>
               </div>
               <div class="need-card-detail">
                 <span class="need-est-val">${escapeHtml(estText)}</span>
@@ -2284,33 +2548,146 @@ $('btnExportNeedsCsv').addEventListener('click', () => {
   showGameToast('CSV KEBUTUHAN DIUNDUH!', 'coin');
 });
 
+$('needKategori').addEventListener('change', syncNeedSelectedCatActions);
+
+$('needNewBidang').addEventListener('input', () => {
+  if (!$('wrapNeedAddCat').classList.contains('hidden')) {
+    renderNeedInlineCatList();
+  }
+});
+
+$('btnEditSelectedNeedCat').addEventListener('click', () => {
+  const selectedCat = findSelectedNeedCategoryObj();
+  if (selectedCat) openNeedCatEditor(selectedCat);
+});
+
+$('btnDelSelectedNeedCat').addEventListener('click', () => {
+  const selectedCat = findSelectedNeedCategoryObj();
+  if (selectedCat) {
+    deleteCategoryById(Number(selectedCat.id || selectedCat.rowIndex), 'needMsg');
+  }
+});
+
+function bindCustomUnitWidget({
+  selectId,
+  toggleBtnId,
+  wrapId,
+  msgId,
+  inputId,
+  saveBtnId,
+  cancelBtnId,
+  otherSelectId
+}) {
+  const select = $(selectId);
+  const wrap = $(wrapId);
+  const input = $(inputId);
+
+  const openBox = () => {
+    wrap.classList.remove('hidden');
+    showMsg(msgId, '', 'info');
+    input.value = '';
+    input.focus();
+  };
+
+  select.addEventListener('change', () => {
+    if (select.value === CUSTOM_UNIT_SENTINEL) {
+      const prev = select.dataset.prevVal || 'pcs';
+      select.value = prev;
+      openBox();
+    } else {
+      select.dataset.prevVal = select.value;
+    }
+  });
+
+  $(toggleBtnId).addEventListener('click', () => {
+    if (wrap.classList.contains('hidden')) {
+      openBox();
+    } else {
+      wrap.classList.add('hidden');
+      showMsg(msgId, '', 'info');
+    }
+  });
+
+  $(cancelBtnId).addEventListener('click', () => {
+    wrap.classList.add('hidden');
+    showMsg(msgId, '', 'info');
+  });
+
+  const handleSave = () => {
+    const raw = input.value.trim();
+    if (!raw) {
+      return showMsg(msgId, 'Nama satuan wajib diisi.', 'danger');
+    }
+    if (raw.length > 30) {
+      return showMsg(msgId, 'Satuan maksimal 30 karakter.', 'danger');
+    }
+    const saved = saveCustomUnit(raw);
+    if (!saved) {
+      return showMsg(msgId, 'Satuan tidak valid.', 'danger');
+    }
+    populateNeedSatuanDropdown(selectId, saved);
+    if (otherSelectId && $(otherSelectId)) {
+      const otherCur = $(otherSelectId).value || 'pcs';
+      populateNeedSatuanDropdown(otherSelectId, otherCur);
+    }
+    input.value = '';
+    wrap.classList.add('hidden');
+    showMsg(msgId, '', 'info');
+    showGameToast(`SATUAN "${saved.toUpperCase()}" DITAMBAHKAN!`, 'coin');
+  };
+
+  $(saveBtnId).addEventListener('click', handleSave);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSave();
+    }
+  });
+}
+
+bindCustomUnitWidget({
+  selectId: 'needSatuan',
+  toggleBtnId: 'btnToggleNeedAddUnit',
+  wrapId: 'wrapNeedAddUnit',
+  msgId: 'needUnitMsg',
+  inputId: 'needCustomSatuan',
+  saveBtnId: 'btnSaveNeedUnit',
+  cancelBtnId: 'btnCancelNeedUnit',
+  otherSelectId: 'editNeedSatuan'
+});
+
+bindCustomUnitWidget({
+  selectId: 'editNeedSatuan',
+  toggleBtnId: 'btnToggleEditNeedAddUnit',
+  wrapId: 'wrapEditNeedAddUnit',
+  msgId: 'editNeedUnitMsg',
+  inputId: 'editNeedCustomSatuan',
+  saveBtnId: 'btnSaveEditNeedUnit',
+  cancelBtnId: 'btnCancelEditNeedUnit',
+  otherSelectId: 'needSatuan'
+});
+
 $('btnToggleNeedAddCat').addEventListener('click', () => {
   const wrap = $('wrapNeedAddCat');
   const opening = wrap.classList.contains('hidden');
-  wrap.classList.toggle('hidden', !opening);
-  showMsg('needCatMsg', '', 'info');
   if (opening) {
-    const isAdmin = state.user && state.user.peran === 'admin';
-    $('needNewBidang').value = isAdmin
-      ? $('needBidang').value || ''
-      : ((state.user && state.user.bidang) || '');
-    $('needNewBidang').disabled = !isAdmin;
-    $('needNewKategori').value = '';
-    if (isAdmin && !$('needNewBidang').value.trim()) {
-      $('needNewBidang').focus();
-    } else {
-      $('needNewKategori').focus();
-    }
+    openNeedCatEditor(null);
+  } else {
+    wrap.classList.add('hidden');
+    $('needEditCatId').value = '';
+    showMsg('needCatMsg', '', 'info');
   }
 });
 
 $('btnCancelNeedCat').addEventListener('click', () => {
   $('wrapNeedAddCat').classList.add('hidden');
+  $('needEditCatId').value = '';
   showMsg('needCatMsg', '', 'info');
 });
 
 $('btnSaveNeedCat').addEventListener('click', async () => {
   const isAdmin = state.user && state.user.peran === 'admin';
+  const editId = Number($('needEditCatId').value || 0);
   const bidang = isAdmin
     ? $('needNewBidang').value.trim()
     : ((state.user && state.user.bidang) || '');
@@ -2323,11 +2700,18 @@ $('btnSaveNeedCat').addEventListener('click', async () => {
   try {
     $('btnSaveNeedCat').disabled = true;
     showMsg('needCatMsg', '', 'info');
-    await apiCall('addCategory', { bidang, kategori });
+    if (editId > 0) {
+      await apiCall('editCategory', { id: editId, rowIndex: editId, bidang, kategori });
+      showGameToast('KATEGORI DIPERBARUI!', 'coin');
+      showMsg('needMsg', `Kategori berhasil diubah menjadi "${kategori}" (${bidang}).`, 'success');
+    } else {
+      await apiCall('addCategory', { bidang, kategori });
+      showGameToast('KATEGORI BIDANG DITAMBAHKAN!', 'coin');
+      showMsg('needMsg', `Kategori "${kategori}" di bidang "${bidang}" berhasil ditambahkan.`, 'success');
+    }
+    $('needEditCatId').value = '';
     $('needNewKategori').value = '';
     $('wrapNeedAddCat').classList.add('hidden');
-    showGameToast('KATEGORI BIDANG DITAMBAHKAN!', 'coin');
-    showMsg('needMsg', `Kategori "${kategori}" di bidang "${bidang}" berhasil ditambahkan.`, 'success');
     await refreshBootstrap();
 
     const bidangOpt = [...$('needBidang').options].find(
@@ -2340,6 +2724,7 @@ $('btnSaveNeedCat').addEventListener('click', async () => {
         (o) => o.value.trim().toLowerCase() === kategori.toLowerCase()
       );
       if (katOpt) $('needKategori').value = katOpt.value;
+      syncNeedSelectedCatActions();
     }
   } catch (err) {
     showMsg('needCatMsg', err.message, 'danger');
@@ -2355,6 +2740,9 @@ $('btnTambahNeed').addEventListener('click', async () => {
   const nama_item = $('needNamaItem').value.trim();
   const rawJumlah = $('needJumlah').value.trim();
   const jumlah = rawJumlah === '' ? 1 : Number(rawJumlah);
+  const rawSatuan = $('needSatuan').value;
+  const satuan =
+    rawSatuan === CUSTOM_UNIT_SENTINEL ? 'pcs' : String(rawSatuan || '').trim() || 'pcs';
   const estimasi_biaya = parseNominal($('needEstimasi').value);
   const catatan = $('needCatatan').value.trim();
 
@@ -2363,6 +2751,9 @@ $('btnTambahNeed').addEventListener('click', async () => {
   }
   if (!Number.isInteger(jumlah) || jumlah < 1) {
     return showMsg('needMsg', 'Jumlah item harus berupa bilangan bulat minimal 1.', 'danger');
+  }
+  if (satuan.length > 30) {
+    return showMsg('needMsg', 'Satuan maksimal 30 karakter.', 'danger');
   }
 
   try {
@@ -2373,11 +2764,13 @@ $('btnTambahNeed').addEventListener('click', async () => {
       kategori,
       nama_item,
       jumlah,
+      satuan,
       estimasi_biaya,
       catatan
     });
     $('needNamaItem').value = '';
     $('needJumlah').value = '1';
+    populateNeedSatuanDropdown('needSatuan', 'pcs');
     $('needCatatan').value = '';
     setNominalValue('needEstimasi', 'needEstimasiPreview', 0);
     showGameToast('KEBUTUHAN DITAMBAHKAN!', 'coin');
@@ -2390,8 +2783,48 @@ $('btnTambahNeed').addEventListener('click', async () => {
   }
 });
 
+function openEditCategoryModal(catId) {
+  const cat = (state.categories || []).find((c) => Number(c.id || c.rowIndex) === Number(catId));
+  if (!cat) return;
+  const isAdmin = Boolean(state.user && state.user.peran === 'admin');
+  showMsg('editCatMsg', '', 'info');
+  $('editCatId').value = String(cat.id || cat.rowIndex);
+  $('editCatBidang').value = cat.bidang || '';
+  $('editCatBidang').disabled = !isAdmin;
+  $('editCatNama').value = cat.kategori || '';
+  openModal('modalEditCategory');
+}
+
+$('btnBatalEditCat').addEventListener('click', () => closeModal('modalEditCategory'));
+
+$('btnSimpanEditCat').addEventListener('click', async () => {
+  const idNum = Number($('editCatId').value || 0);
+  const isAdmin = Boolean(state.user && state.user.peran === 'admin');
+  const bidang = isAdmin
+    ? $('editCatBidang').value.trim()
+    : ((state.user && state.user.bidang) || $('editCatBidang').value.trim());
+  const kategori = $('editCatNama').value.trim();
+  if (!idNum || !bidang || !kategori) {
+    return showMsg('editCatMsg', 'Bidang dan nama kategori wajib diisi.', 'danger');
+  }
+  try {
+    $('btnSimpanEditCat').disabled = true;
+    showMsg('editCatMsg', '', 'info');
+    await apiCall('editCategory', { id: idNum, rowIndex: idNum, bidang, kategori });
+    closeModal('modalEditCategory');
+    showGameToast('KATEGORI DIPERBARUI!', 'coin');
+    showMsg('katMsg', `Kategori berhasil diubah menjadi "${kategori}".`, 'success');
+    refreshBootstrap();
+  } catch (err) {
+    showMsg('editCatMsg', err.message, 'danger');
+  } finally {
+    $('btnSimpanEditCat').disabled = false;
+  }
+});
+
 function renderCategoriesList() {
-  const isAdmin = state.user && state.user.peran === 'admin';
+  const isAdmin = Boolean(state.user && state.user.peran === 'admin');
+  const myBidangKey = String((state.user && state.user.bidang) || '').trim().toLowerCase();
   const isLocked = Boolean(state.dashboard && state.dashboard.eventStatus === 'selesai');
   $('btnTambahKat').disabled = isLocked;
   const activeCatCount = state.categories.filter((c) => c.aktif === 'ya').length;
@@ -2400,18 +2833,43 @@ function renderCategoriesList() {
     : 'Belum ada kategori';
   $('listKategori').innerHTML = state.categories.length
     ? state.categories
-        .map(
-          (c) => `
-          <div class="list-item row-between">
-            <div>
-              <strong>${escapeHtml(c.bidang)}</strong> — ${escapeHtml(c.kategori)}
-              <div><span class="pill ${c.aktif === 'ya' ? 'pill-ok' : 'pill-warn'}">${c.aktif === 'ya' ? 'Aktif' : 'Nonaktif'}</span></div>
-            </div>
-            ${isAdmin && !isLocked ? `<button type="button" class="btn btn-secondary btn-sm btn-toggle-kat" data-id="${c.id || c.rowIndex}" data-next="${c.aktif === 'ya' ? 'tidak' : 'ya'}">${c.aktif === 'ya' ? 'Nonaktifkan' : 'Aktifkan'}</button>` : ''}
-          </div>`
-        )
+        .map((c) => {
+          const catId = Number(c.id || c.rowIndex);
+          const canManage =
+            !isLocked && (isAdmin || String(c.bidang || '').trim().toLowerCase() === myBidangKey);
+          const editBtn = canManage
+            ? `<button type="button" class="btn btn-secondary btn-sm btn-edit-kat" data-id="${catId}">Edit</button>`
+            : '';
+          const delBtn = canManage
+            ? `<button type="button" class="btn btn-danger btn-sm btn-del-kat" data-id="${catId}">Hapus</button>`
+            : '';
+          const toggleBtn =
+            isAdmin && !isLocked
+              ? `<button type="button" class="btn btn-secondary btn-sm btn-toggle-kat" data-id="${catId}" data-next="${c.aktif === 'ya' ? 'tidak' : 'ya'}">${c.aktif === 'ya' ? 'Nonaktifkan' : 'Aktifkan'}</button>`
+              : '';
+          const actions =
+            editBtn || delBtn || toggleBtn
+              ? `<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">${editBtn}${toggleBtn}${delBtn}</div>`
+              : '';
+          return `
+            <div class="list-item row-between">
+              <div>
+                <strong>${escapeHtml(c.bidang)}</strong> — ${escapeHtml(c.kategori)}
+                <div><span class="pill ${c.aktif === 'ya' ? 'pill-ok' : 'pill-warn'}">${c.aktif === 'ya' ? 'Aktif' : 'Nonaktif'}</span></div>
+              </div>
+              ${actions}
+            </div>`;
+        })
         .join('')
     : '<span class="muted">Belum ada kategori di event ini.</span>';
+
+  $('listKategori').querySelectorAll('.btn-edit-kat').forEach((b) => {
+    b.addEventListener('click', () => openEditCategoryModal(Number(b.dataset.id)));
+  });
+
+  $('listKategori').querySelectorAll('.btn-del-kat').forEach((b) => {
+    b.addEventListener('click', () => deleteCategoryById(Number(b.dataset.id), 'katMsg'));
+  });
 
   $('listKategori').querySelectorAll('.btn-toggle-kat').forEach((b) => {
     b.addEventListener('click', async () => {
