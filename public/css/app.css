@@ -920,6 +920,110 @@ a.link {
   color: #334155;
 }
 
+/* ==================== REVISI v10: BADGE, SUB-TAB BERANDA & KEBUTUHAN PIC ==================== */
+.ver-badge {
+  display: inline-block;
+  vertical-align: middle;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fde047 0%, #eab308 100%);
+  color: #2b1810;
+  border: 2px solid var(--wood-border);
+  text-shadow: none;
+  margin-left: 4px;
+}
+
+.subtab-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 14px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 3px solid var(--wood-border);
+  border-radius: 14px;
+  padding: 5px;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.25);
+}
+
+.subtab-btn {
+  border: 2px solid transparent;
+  border-radius: 10px;
+  padding: 9px 10px;
+  font-size: 12px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  background: transparent;
+  color: #cbd5e1;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s, color 0.15s, transform 0.08s;
+}
+
+.subtab-btn.active {
+  background: linear-gradient(180deg, #fde047 0%, #eab308 100%);
+  color: var(--text-ink);
+  border-color: var(--wood-border);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 2px 0 var(--gold-dark);
+}
+
+.need-chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.need-chip {
+  border: 2px solid #476299;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.65);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 10px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.need-chip.active {
+  background: var(--gold);
+  color: var(--text-ink);
+  border-color: var(--wood-border);
+}
+
+.need-item-done {
+  opacity: 0.8;
+}
+
+.need-item-done .need-item-title {
+  text-decoration: line-through;
+}
+
+:root[data-theme="light"] .subtab-bar {
+  background: #e2e8f0;
+  border-color: #334155;
+}
+
+:root[data-theme="light"] .subtab-btn {
+  color: #334155;
+}
+
+:root[data-theme="light"] .need-chip {
+  background: #f1f5f9;
+  color: #1e293b;
+  border-color: #64748b;
+}
+
+:root[data-theme="light"] .need-chip.active {
+  background: #fde047;
+  color: #2b1810;
+  border-color: #334155;
+}
+
 /* ==================== PRINT / LPJ PDF ==================== */
 #printArea {
   display: none;

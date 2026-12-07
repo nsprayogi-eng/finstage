@@ -881,5 +881,295 @@ describe('FinStage v10 Worker Integration Tests', () => {
     expect(actions).toContain('deleteCashReturn');
     expect(actions).toContain('deleteBudget');
   });
+
+  it('supports Daftar Kebutuhan & Supervisi PIC (isolation, planning-only cash invariant, toggle, expense linking, atomic deleteExpense revert, and event lock)', async () => {
+    const healthRes = await SELF.fetch('http://localhost:8787/api/health');
+    expect(healthRes.status).toBe(200);
+    const healthJson = (await healthRes.json()) as Record<string, unknown>;
+    expect(healthJson.version).toBe('v10');
+
+    const adminLogin = await apiPost({
+      action: 'login',
+      email: 'admin@konser.id',
+      pin: '0123'
+    });
+    const adminToken = adminLogin.json.token as string;
+
+    const picLogin = await apiPost({
+      action: 'login',
+      email: 'pic.produksi@konser.id',
+      pin: '1111'
+    });
+    const picToken = picLogin.json.token as string;
+
+    const evRes = await apiPost({
+      action: 'createEvent',
+      email: 'admin@konser.id',
+      token: adminToken,
+      nama_event: 'Kebutuhan Supervisi Test Event',
+      tanggal_event: '2026-12-30'
+    });
+    expect(evRes.status).toBe(200);
+    const eventId = (evRes.json.event as { event_id: string }).event_id;
+
+    await apiPost({
+      action: 'addModal',
+      email: 'admin@konser.id',
+      token: adminToken,
+      event_id: eventId,
+      tanggal: '2026-12-20',
+      nominal: 10_000_000,
+      sumber: 'Modal Awal'
+    });
+    await apiPost({
+      action: 'addAlokasi',
+      email: 'admin@konser.id',
+      token: adminToken,
+      event_id: eventId,
+      tanggal: '2026-12-20',
+      bidang: 'Produksi',
+      nominal: 3_000_000
+    });
+
+    // Admin adds needs for Produksi & Artis
+    const needAdminProd = await apiPost({
+      action: 'addNeed',
+      email: 'admin@konser.id',
+      token: adminToken,
+      event_id: eventId,
+      bidang: 'Produksi',
+      kategori: 'Sound System & Lighting',
+      nama_item: 'Mixer Digital 32ch',
+      estimasi_biaya: 2_500_000,
+      catatan: 'Titipan bendahara'
+    });
+    expect(needAdminProd.status).toBe(200);
+    const needProdAdminId = needAdminProd.json.id as string;
+
+    const needAdminArtis = await apiPost({
+      action: 'addNeed',
+      email: 'admin@konser.id',
+      token: adminToken,
+      event_id: eventId,
+      bidang: 'Artis',
+      kategori: 'Fee Pengisi Acara',
+      nama_item: 'Rider Artis Utama',
+      estimasi_biaya: 4_000_000
+    });
+    expect(needAdminArtis.status).toBe(200);
+    const needArtisId = needAdminArtis.json.id as string;
+
+    // PIC adds own need for Produksi -> 200; PIC tries adding for Artis -> 403
+    const needPicProd = await apiPost({
+      action: 'addNeed',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId,
+      bidang: 'Produksi',
+      kategori: 'Panggung & Rigging',
+      nama_item: 'Kabel XLR 10m',
+      estimasi_biaya: 500_000
+    });
+    expect(needPicProd.status).toBe(200);
+    const needProdPicId = needPicProd.json.id as string;
+
+    const picCrossAddFail = await apiPost({
+      action: 'addNeed',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId,
+      bidang: 'Artis',
+      nama_item: 'Item Ilegal Lintas Bidang',
+      estimasi_biaya: 100_000
+    });
+    expect(picCrossAddFail.status).toBe(403);
+
+    // Bootstrap isolation + planning-only cash invariant (estimasi_biaya must NOT reduce cash)
+    const picBoot1 = await apiPost({
+      action: 'getBootstrap',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId
+    });
+    expect(picBoot1.status).toBe(200);
+    const picNeeds1 = picBoot1.json.needs as Array<{ id: string; bidang: string; status: string }>;
+    expect(picNeeds1.length).toBe(2);
+    expect(picNeeds1.every((n) => n.bidang === 'Produksi')).toBe(true);
+    expect((picBoot1.json.dashboard as Record<string, unknown>).sisaPic).toBe(3_000_000);
+
+    const adminBoot1 = await apiPost({
+      action: 'getBootstrap',
+      email: 'admin@konser.id',
+      token: adminToken,
+      event_id: eventId
+    });
+    expect(adminBoot1.status).toBe(200);
+    const adminNeeds1 = adminBoot1.json.needs as Array<{ id: string; bidang: string }>;
+    expect(adminNeeds1.length).toBe(3);
+    const adminDash1 = adminBoot1.json.dashboard as Record<string, unknown>;
+    expect(adminDash1.sisaEvent).toBe(10_000_000);
+    expect(adminDash1.sisaBersihEvent).toBe(10_000_000);
+    expect(adminDash1.sisaKasInduk).toBe(7_000_000);
+
+    // PIC cannot toggle, delete, or shop Artis need -> 403
+    const picToggleCross = await apiPost({
+      action: 'toggleNeed',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      id: needArtisId
+    });
+    expect(picToggleCross.status).toBe(403);
+
+    const picDelCross = await apiPost({
+      action: 'deleteNeed',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      id: needArtisId
+    });
+    expect(picDelCross.status).toBe(403);
+
+    const picShopCross = await apiPost({
+      action: 'addExpense',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId,
+      tanggal: '2026-12-22',
+      bidang: 'Produksi',
+      kategori: 'Sound System & Lighting',
+      nominal: 100_000,
+      dibayar_dari: 'Kas PIC',
+      need_id: needArtisId
+    });
+    expect(picShopCross.status).toBe(403);
+
+    // Toggle LISTED -> COMPLETE and verify LISTED items sort first in getBootstrap
+    const toggleToDone = await apiPost({
+      action: 'toggleNeed',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      id: needProdPicId
+    });
+    expect(toggleToDone.status).toBe(200);
+    expect(toggleToDone.json.status).toBe('COMPLETE');
+
+    const picBootSorted = await apiPost({
+      action: 'getBootstrap',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId
+    });
+    const sortedNeeds = picBootSorted.json.needs as Array<{ id: string; status: string }>;
+    expect(sortedNeeds[0].id).toBe(needProdAdminId);
+    expect(sortedNeeds[0].status).toBe('LISTED');
+    expect(sortedNeeds[1].id).toBe(needProdPicId);
+    expect(sortedNeeds[1].status).toBe('COMPLETE');
+
+    const toggleBackListed = await apiPost({
+      action: 'toggleNeed',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      id: needProdPicId
+    });
+    expect(toggleBackListed.status).toBe(200);
+    expect(toggleBackListed.json.status).toBe('LISTED');
+
+    // addExpense with need_id marks need COMPLETE + sets expense_id + reduces real cash
+    const linkedExp = await apiPost({
+      action: 'addExpense',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId,
+      client_id: 'EXP-NEED-LINK-1',
+      tanggal: '2026-12-23',
+      bidang: 'Produksi',
+      kategori: 'Panggung & Rigging',
+      keterangan: 'Kabel XLR 10m',
+      nominal: 450_000,
+      dibayar_dari: 'Kas PIC',
+      need_id: needProdPicId
+    });
+    expect(linkedExp.status).toBe(200);
+    expect(linkedExp.json.id).toBe('EXP-NEED-LINK-1');
+
+    const picBootAfterShop = await apiPost({
+      action: 'getBootstrap',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId
+    });
+    expect((picBootAfterShop.json.dashboard as Record<string, unknown>).sisaPic).toBe(2_550_000);
+    const linkedNeedAfterShop = (
+      picBootAfterShop.json.needs as Array<{ id: string; status: string; expense_id: string }>
+    ).find((n) => n.id === needProdPicId);
+    expect(linkedNeedAfterShop?.status).toBe('COMPLETE');
+    expect(linkedNeedAfterShop?.expense_id).toBe('EXP-NEED-LINK-1');
+
+    // deleteExpense on linked expense atomically reverts need back to LISTED and clears expense_id
+    const delLinkedExp = await apiPost({
+      action: 'deleteExpense',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      id: 'EXP-NEED-LINK-1'
+    });
+    expect(delLinkedExp.status).toBe(200);
+
+    const picBootAfterDelExp = await apiPost({
+      action: 'getBootstrap',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId
+    });
+    expect((picBootAfterDelExp.json.dashboard as Record<string, unknown>).sisaPic).toBe(3_000_000);
+    const revertedNeed = (
+      picBootAfterDelExp.json.needs as Array<{ id: string; status: string; expense_id: string }>
+    ).find((n) => n.id === needProdPicId);
+    expect(revertedNeed?.status).toBe('LISTED');
+    expect(revertedNeed?.expense_id).toBe('');
+
+    // deleteNeed removes item cleanly
+    const delNeedRes = await apiPost({
+      action: 'deleteNeed',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      id: needProdPicId
+    });
+    expect(delNeedRes.status).toBe(200);
+
+    // Event Lock: locked event rejects addNeed, toggleNeed, deleteNeed -> 403
+    await apiPost({
+      action: 'setEventStatus',
+      email: 'admin@konser.id',
+      token: adminToken,
+      event_id: eventId,
+      status: 'selesai'
+    });
+
+    const lockAdd = await apiPost({
+      action: 'addNeed',
+      email: 'admin@konser.id',
+      token: adminToken,
+      event_id: eventId,
+      bidang: 'Produksi',
+      nama_item: 'Blocked Item'
+    });
+    expect(lockAdd.status).toBe(403);
+
+    const lockToggle = await apiPost({
+      action: 'toggleNeed',
+      email: 'admin@konser.id',
+      token: adminToken,
+      id: needProdAdminId
+    });
+    expect(lockToggle.status).toBe(403);
+
+    const lockDel = await apiPost({
+      action: 'deleteNeed',
+      email: 'admin@konser.id',
+      token: adminToken,
+      id: needProdAdminId
+    });
+    expect(lockDel.status).toBe(403);
+  });
 });
+
 

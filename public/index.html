@@ -17,7 +17,7 @@
   <header class="hud hidden" id="topbar">
     <div class="hud-top">
       <div>
-        <div class="brand-title">FinStage</div>
+        <div class="brand-title">FinStage <span class="ver-badge">v10</span></div>
         <div class="brand-sub">Powered by Baam Entertainment</div>
       </div>
       <div style="display:flex; gap:5px; align-items:center;">
@@ -60,7 +60,7 @@
     <!-- HALAMAN 1: LOGIN -->
     <section id="viewLogin" class="card" style="margin-top: 24px;">
       <div style="text-align: center; margin-bottom: 10px;">
-        <div class="brand-title" style="font-size: 28px; color: #6e3f1d; text-shadow: 0 2px 0 #fde047;">FinStage</div>
+        <div class="brand-title" style="font-size: 28px; color: #6e3f1d; text-shadow: 0 2px 0 #fde047;">FinStage <span class="ver-badge">v10</span></div>
         <div class="brand-sub" style="color: #6b4c35;">Powered by Baam Entertainment</div>
       </div>
       <div id="loginMsg"></div>
@@ -135,6 +135,12 @@
         </div>
       </div>
 
+      <div class="subtab-bar" id="berandaSubtabBar" role="tablist">
+        <button type="button" class="subtab-btn active" id="btnSubPetiKas" data-subtab="peti-kas" role="tab" aria-selected="true">Peti Kas</button>
+        <button type="button" class="subtab-btn" id="btnSubKebutuhan" data-subtab="kebutuhan" role="tab" aria-selected="false">Kebutuhan (<span id="needListedCount">0</span>)</button>
+      </div>
+
+      <div id="berandaPanelKas">
       <div id="warningSaldo" class="alert alert-danger hidden">
         PERINGATAN HP KRITIS: Sisa kas bersih kurang dari 20% atau minus!
       </div>
@@ -267,6 +273,70 @@
         <input type="text" id="modCatatan" placeholder="Opsional" />
         <button type="button" class="btn btn-success" id="btnSimpanKasInduk">Simpan ke Kas Induk</button>
       </div>
+      </div>
+
+      <div id="berandaPanelKebutuhan" class="hidden">
+        <div class="card navy">
+          <div class="row-between" style="align-items: center; margin-bottom: 6px;">
+            <h2 style="margin: 0;">Progres Daftar Kebutuhan</h2>
+            <span class="pill pill-kas" id="needProgressPct">0%</span>
+          </div>
+          <div class="row-between" style="align-items: center;">
+            <strong id="needProgressText">0 / 0 COMPLETE</strong>
+          </div>
+          <div class="game-bar-wrap">
+            <div class="game-bar" id="needProgBar" style="width: 0%;"></div>
+          </div>
+          <div class="stat-box" style="margin-top: 8px;">
+            <div class="stat-label">Total Estimasi Item LISTED (Rencana)</div>
+            <div class="stat-val" id="needTotalEstimasi">Rp 0</div>
+            <div class="muted" style="font-size: 11px; margin-top: 2px;">Estimasi hanya rencana — tidak memotong Sisa Kas / HP Bar sebelum dibelanjakan.</div>
+          </div>
+          <div id="wrapAdminNeedChips" class="hidden" style="margin-top: 10px;">
+            <div class="stat-label" style="margin-bottom: 6px;">Rekap Progres per Bidang (Admin)</div>
+            <div id="needBidangChips" class="need-chips-wrap"></div>
+          </div>
+        </div>
+
+        <div class="card" id="cardAddNeed">
+          <h3>+ Tambah Item Kebutuhan</h3>
+          <div id="needMsg"></div>
+          <div class="grid-2">
+            <div>
+              <label for="needBidang">Bidang</label>
+              <select id="needBidang"></select>
+            </div>
+            <div>
+              <label for="needKategori">Kategori (opsional)</label>
+              <select id="needKategori"></select>
+            </div>
+          </div>
+          <label for="needNamaItem">Nama Item</label>
+          <input type="text" id="needNamaItem" placeholder="Contoh: Kabel XLR 10m / Baterai AA 2 pack" />
+          <label for="needEstimasi">Estimasi Biaya (Rp, opsional)</label>
+          <input type="text" id="needEstimasi" inputmode="numeric" autocomplete="off" placeholder="Opsional — mis: 150.000" />
+          <div class="nominal-preview" id="needEstimasiPreview">Terbaca: Rp 0</div>
+          <label for="needCatatan">Catatan (opsional)</label>
+          <input type="text" id="needCatatan" placeholder="Opsional — spesifikasi, jumlah, atau vendor target" />
+          <button type="button" class="btn btn-success" id="btnTambahNeed">Simpan Item Kebutuhan</button>
+        </div>
+
+        <div class="card" id="cardNeedList">
+          <h3>Daftar Kebutuhan PIC</h3>
+          <div id="needListMsg"></div>
+          <div class="grid-2" style="margin-bottom: 10px;">
+            <select id="filterNeedStatus">
+              <option value="semua">Semua Status</option>
+              <option value="LISTED">LISTED</option>
+              <option value="COMPLETE">COMPLETE</option>
+            </select>
+            <select id="filterNeedBidang" class="hidden">
+              <option value="semua">Semua Bidang</option>
+            </select>
+          </div>
+          <div id="listNeeds" class="muted">Belum ada item kebutuhan.</div>
+        </div>
+      </div>
     </section>
 
     <!-- TAB 2: TAMBAH PENGELUARAN -->
@@ -274,6 +344,12 @@
       <div class="card">
         <h2>Misi Catat Pengeluaran</h2>
         <div id="addMsg"></div>
+        <div id="activeNeedBanner" class="alert alert-info hidden">
+          <div class="row-between" style="align-items: center; gap: 8px; flex-wrap: wrap;">
+            <span id="activeNeedBannerText">Membelanjakan kebutuhan: -</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnCancelActiveNeed" style="margin: 0;">Batal Tautkan</button>
+          </div>
+        </div>
 
         <label>Foto Nota (+25 XP, Kompres + OCR Otomatis)</label>
         <div class="photo-actions">

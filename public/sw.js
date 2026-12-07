@@ -1,5 +1,5 @@
-// Service Worker untuk PWA FinStage (v10 Tahap 3 - Modular, Network Timeout & Safe Cache)
-const CACHE_NAME = 'finstage-v10-r2';
+// Service Worker untuk PWA FinStage (v10 - Daftar Kebutuhan & Supervisi PIC)
+const CACHE_NAME = 'finstage-v10';
 const NETWORK_TIMEOUT_MS = 3500;
 
 const APP_SHELL = [

@@ -55,6 +55,9 @@ export interface ApiRequestPayload {
   bank_rekening?: string;
   bank_atas_nama?: string;
   limit?: number;
+  nama_item?: string;
+  estimasi_biaya?: number | string;
+  need_id?: string;
 }
 
 export interface ApiResponse {

@@ -349,6 +349,19 @@ test('Static Integrity: APP_SHELL, manifest icons, dan seluruh DOM ID cocok', ()
   const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
   assert.equal(/\son(click|change|submit|input)=/i.test(html), false, 'Ditemukan inline event handler di index.html');
 
+  const navBtnMatches = [...html.matchAll(/class="nav-btn(?:\s+[^"]*)?"/g)];
+  assert.equal(navBtnMatches.length, 5, 'Bottom nav harus tetap 5 tab tanpa tab ke-6');
+  assert.ok(/id="topbar"[\s\S]*?<span class="ver-badge">v10<\/span>/.test(html), 'Badge v10 tidak ditemukan di HUD header');
+  assert.ok(/id="viewLogin"[\s\S]*?<span class="ver-badge">v10<\/span>/.test(html), 'Badge v10 tidak ditemukan di halaman Login');
+  assert.ok(html.includes('id="btnSubPetiKas"') && html.includes('id="btnSubKebutuhan"'), 'Sub-tab Beranda Peti Kas | Kebutuhan hilang');
+  assert.ok(html.includes('id="activeNeedBanner"'), 'Banner activeNeedBanner di tab Tambah hilang');
+  assert.match(swText, /const CACHE_NAME = 'finstage-v10';/, 'CACHE_NAME di sw.js harus finstage-v10');
+
+  const mig0003Path = path.resolve(__dirname, '../migrations/0003_kebutuhan_pic.sql');
+  assert.ok(fs.existsSync(mig0003Path), 'File migrations/0003_kebutuhan_pic.sql hilang');
+  const mig0003 = fs.readFileSync(mig0003Path, 'utf8');
+  assert.ok(mig0003.includes('kebutuhan_pic') && mig0003.includes('idx_kebutuhan_event'), 'Skema kebutuhan_pic tidak lengkap');
+
   const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
   const jsFiles = fs.readdirSync(path.join(PUBLIC_DIR, 'js')).filter((f) => f.endsWith('.js'));
   for (const jf of jsFiles) {

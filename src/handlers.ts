@@ -8,6 +8,20 @@ export interface HandlerResult {
   body: ApiResponse;
 }
 
+export interface NeedRecord {
+  id: string;
+  event_id: string;
+  bidang: string;
+  kategori: string;
+  nama_item: string;
+  estimasi_biaya: number;
+  status: 'LISTED' | 'COMPLETE';
+  expense_id: string;
+  catatan: string;
+  dibuat_oleh: string;
+  dibuat: string;
+}
+
 function isValidIsoDate(val: string): boolean {
   const m = val.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return false;
@@ -300,7 +314,7 @@ export async function handleGetBootstrap(
         )
         .bind(eid, user.bidang);
 
-  const [catRes, modalRes, alokRes, returnRes, budgetRes, expRes, userBankRes] =
+  const [catRes, modalRes, alokRes, returnRes, budgetRes, expRes, userBankRes, needsRes] =
     await Promise.all([
       catSql.all<{ id: number; bidang: string; kategori: string; aktif: string }>(),
       db
@@ -447,7 +461,28 @@ export async function handleGetBootstrap(
               bank_nama: string;
               bank_rekening: string;
               bank_atas_nama: string;
-            }>()
+            }>(),
+      isAdmin
+        ? db
+            .prepare(
+              `SELECT id, event_id, bidang, kategori, nama_item, estimasi_biaya, status,
+                      expense_id, catatan, dibuat_oleh, dibuat
+               FROM kebutuhan_pic
+               WHERE event_id = ?
+               ORDER BY CASE WHEN status = 'LISTED' THEN 0 ELSE 1 END ASC, dibuat DESC`
+            )
+            .bind(eid)
+            .all<NeedRecord>()
+        : db
+            .prepare(
+              `SELECT id, event_id, bidang, kategori, nama_item, estimasi_biaya, status,
+                      expense_id, catatan, dibuat_oleh, dibuat
+               FROM kebutuhan_pic
+               WHERE event_id = ? AND bidang = ? COLLATE NOCASE
+               ORDER BY CASE WHEN status = 'LISTED' THEN 0 ELSE 1 END ASC, dibuat DESC`
+            )
+            .bind(eid, user.bidang)
+            .all<NeedRecord>()
     ]);
 
   const categories = (catRes.results || []).map((c) => ({
@@ -463,6 +498,7 @@ export async function handleGetBootstrap(
   const cashReturns = returnRes.results || [];
   const budgets = budgetRes.results || [];
   const expenses = expRes.results || [];
+  const needs = needsRes.results || [];
 
   const userBanks: Record<
     string,
@@ -732,7 +768,8 @@ export async function handleGetBootstrap(
       dashboard,
       categories,
       expenses,
-      userBanks
+      userBanks,
+      needs
     }
   };
 }
@@ -998,6 +1035,31 @@ export async function handleAddExpense(
     }
   }
 
+  const needId = String(req.need_id || '').trim();
+  let validNeedId = '';
+  if (needId) {
+    const needRow = await env.DB.prepare(
+      `SELECT id, event_id, bidang
+       FROM kebutuhan_pic
+       WHERE id = ? AND event_id = ?`
+    )
+      .bind(needId, eid)
+      .first<{ id: string; event_id: string; bidang: string }>();
+
+    if (needRow) {
+      if (
+        user.peran !== 'admin' &&
+        needRow.bidang.trim().toLowerCase() !== user.bidang.trim().toLowerCase()
+      ) {
+        return {
+          status: 403,
+          body: { ok: false, error: 'Akses ditolak: item kebutuhan milik bidang lain.' }
+        };
+      }
+      validNeedId = needRow.id;
+    }
+  }
+
   let notaUrl = '';
   if (req.notaBase64) {
     try {
@@ -1021,37 +1083,55 @@ export async function handleAddExpense(
   const reimburs = dibayarDari === 'Pribadi' ? 'Belum' : '';
   const oleh = `${user.nama} (${user.email})`;
 
-  await env.DB.prepare(
+  const insertExpStmt = env.DB.prepare(
     `INSERT INTO expenses
      (id, event_id, tanggal, bidang, kategori, keterangan, vendor, nominal, dibayar_dari, reimburs, tgl_reimburs, bukti_reimburs_url, nota_url, oleh, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?)`
-  )
-    .bind(
-      id,
-      eid,
-      tanggal,
-      catRow.bidang,
-      catRow.kategori,
-      keterangan,
-      vendor,
-      nominal,
-      dibayarDari,
-      reimburs,
-      notaUrl,
-      oleh,
-      new Date().toISOString()
-    )
-    .run();
+  ).bind(
+    id,
+    eid,
+    tanggal,
+    catRow.bidang,
+    catRow.kategori,
+    keterangan,
+    vendor,
+    nominal,
+    dibayarDari,
+    reimburs,
+    notaUrl,
+    oleh,
+    new Date().toISOString()
+  );
+
+  if (validNeedId) {
+    await env.DB.batch([
+      insertExpStmt,
+      env.DB.prepare(
+        `UPDATE kebutuhan_pic SET status = 'COMPLETE', expense_id = ? WHERE id = ?`
+      ).bind(id, validNeedId)
+    ]);
+  } else {
+    await insertExpStmt.run();
+  }
 
   await logAudit(env.DB, {
     eventId: eid,
     actorEmail: user.email,
     action: 'addExpense',
     targetId: id,
-    detail: { nominal, bidang: catRow.bidang, kategori: catRow.kategori, dibayarDari }
+    detail: {
+      nominal,
+      bidang: catRow.bidang,
+      kategori: catRow.kategori,
+      dibayarDari,
+      ...(validNeedId ? { need_id: validNeedId } : {})
+    }
   });
 
-  return { status: 200, body: { ok: true, id, nota_url: notaUrl } };
+  return {
+    status: 200,
+    body: { ok: true, id, nota_url: notaUrl, ...(validNeedId ? { need_id: validNeedId } : {}) }
+  };
 }
 
 export async function handleEditExpense(
@@ -1206,7 +1286,12 @@ export async function handleDeleteExpense(
     }
   }
 
-  await env.DB.prepare(`DELETE FROM expenses WHERE id = ?`).bind(id).run();
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM expenses WHERE id = ?`).bind(id),
+    env.DB.prepare(
+      `UPDATE kebutuhan_pic SET status = 'LISTED', expense_id = '' WHERE expense_id = ?`
+    ).bind(id)
+  ]);
 
   if (existing.nota_url) {
     const refNota = await env.DB.prepare(
@@ -2059,4 +2144,225 @@ export async function handleGetAuditLogs(
     }
   };
 }
+
+export async function handleAddNeed(
+  db: D1Database,
+  user: UserRecord,
+  req: ApiRequestPayload
+): Promise<HandlerResult> {
+  const access = await getEventAccess(db, user, String(req.event_id || ''));
+  if (!access.ok) return access.result;
+  const lockErr = assertEventWritable(access.event);
+  if (lockErr) return lockErr;
+
+  const eid = access.event.event_id;
+  const requestedBidang = String(req.bidang || '').trim();
+  if (
+    user.peran !== 'admin' &&
+    requestedBidang &&
+    requestedBidang.toLowerCase() !== user.bidang.trim().toLowerCase()
+  ) {
+    return {
+      status: 403,
+      body: {
+        ok: false,
+        error: 'Akses ditolak: PIC hanya dapat menambah kebutuhan untuk bidangnya sendiri.'
+      }
+    };
+  }
+
+  const bidang = user.peran === 'admin' ? requestedBidang : user.bidang.trim();
+  const namaItem = String(req.nama_item || '').trim().slice(0, 160);
+  const kategori = String(req.kategori || '').trim().slice(0, 100);
+  const catatan = String(req.catatan || '').trim().slice(0, 300);
+
+  let estimasiBiaya = 0;
+  if (
+    req.estimasi_biaya !== undefined &&
+    req.estimasi_biaya !== null &&
+    String(req.estimasi_biaya).trim() !== ''
+  ) {
+    const estRaw = Number(req.estimasi_biaya);
+    if (!Number.isFinite(estRaw) || estRaw < 0) {
+      return {
+        status: 400,
+        body: { ok: false, error: 'Estimasi biaya harus berupa angka >= 0.' }
+      };
+    }
+    estimasiBiaya = Math.round(estRaw);
+  }
+
+  if (!bidang || !namaItem) {
+    return {
+      status: 400,
+      body: { ok: false, error: 'Bidang dan nama item kebutuhan wajib diisi.' }
+    };
+  }
+
+  const id = generatePrefixedId('NEED');
+  const dibuatOleh = `${user.nama} (${user.email})`;
+  const dibuat = new Date().toISOString();
+
+  await db
+    .prepare(
+      `INSERT INTO kebutuhan_pic
+       (id, event_id, bidang, kategori, nama_item, estimasi_biaya, status, expense_id, catatan, dibuat_oleh, dibuat)
+       VALUES (?, ?, ?, ?, ?, ?, 'LISTED', '', ?, ?, ?)`
+    )
+    .bind(id, eid, bidang, kategori, namaItem, estimasiBiaya, catatan, dibuatOleh, dibuat)
+    .run();
+
+  await logAudit(db, {
+    eventId: eid,
+    actorEmail: user.email,
+    action: 'addNeed',
+    targetId: id,
+    detail: { bidang, kategori, nama_item: namaItem, estimasi_biaya: estimasiBiaya }
+  });
+
+  const need: NeedRecord = {
+    id,
+    event_id: eid,
+    bidang,
+    kategori,
+    nama_item: namaItem,
+    estimasi_biaya: estimasiBiaya,
+    status: 'LISTED',
+    expense_id: '',
+    catatan,
+    dibuat_oleh: dibuatOleh,
+    dibuat
+  };
+
+  return { status: 200, body: { ok: true, id, need } };
+}
+
+export async function handleToggleNeed(
+  db: D1Database,
+  user: UserRecord,
+  req: ApiRequestPayload
+): Promise<HandlerResult> {
+  const id = String(req.id || '').trim();
+  if (!id) {
+    return { status: 400, body: { ok: false, error: 'ID item kebutuhan wajib diisi.' } };
+  }
+
+  const existing = await db
+    .prepare(
+      `SELECT id, event_id, bidang, status, expense_id, nama_item
+       FROM kebutuhan_pic
+       WHERE id = ?`
+    )
+    .bind(id)
+    .first<{
+      id: string;
+      event_id: string;
+      bidang: string;
+      status: string;
+      expense_id: string;
+      nama_item: string;
+    }>();
+
+  if (!existing) {
+    return { status: 404, body: { ok: false, error: 'Item kebutuhan tidak ditemukan.' } };
+  }
+
+  const access = await getEventAccess(db, user, existing.event_id);
+  if (!access.ok) return access.result;
+  const lockErr = assertEventWritable(access.event);
+  if (lockErr) return lockErr;
+
+  if (
+    user.peran !== 'admin' &&
+    existing.bidang.trim().toLowerCase() !== user.bidang.trim().toLowerCase()
+  ) {
+    return {
+      status: 403,
+      body: { ok: false, error: 'Akses ditolak: item kebutuhan milik bidang lain.' }
+    };
+  }
+
+  let nextStatus: 'LISTED' | 'COMPLETE';
+  if (req.status !== undefined && String(req.status).trim() !== '') {
+    const requested = String(req.status).trim().toUpperCase();
+    if (requested !== 'LISTED' && requested !== 'COMPLETE') {
+      return {
+        status: 400,
+        body: { ok: false, error: 'Status kebutuhan harus LISTED atau COMPLETE.' }
+      };
+    }
+    nextStatus = requested;
+  } else {
+    nextStatus = existing.status === 'COMPLETE' ? 'LISTED' : 'COMPLETE';
+  }
+
+  const nextExpenseId = nextStatus === 'LISTED' ? '' : existing.expense_id || '';
+
+  await db
+    .prepare(`UPDATE kebutuhan_pic SET status = ?, expense_id = ? WHERE id = ?`)
+    .bind(nextStatus, nextExpenseId, id)
+    .run();
+
+  await logAudit(db, {
+    eventId: existing.event_id,
+    actorEmail: user.email,
+    action: 'toggleNeed',
+    targetId: id,
+    detail: { nama_item: existing.nama_item, status: nextStatus }
+  });
+
+  return { status: 200, body: { ok: true, id, status: nextStatus, expense_id: nextExpenseId } };
+}
+
+export async function handleDeleteNeed(
+  db: D1Database,
+  user: UserRecord,
+  req: ApiRequestPayload
+): Promise<HandlerResult> {
+  const id = String(req.id || '').trim();
+  if (!id) {
+    return { status: 400, body: { ok: false, error: 'ID item kebutuhan wajib diisi.' } };
+  }
+
+  const existing = await db
+    .prepare(
+      `SELECT id, event_id, bidang, nama_item
+       FROM kebutuhan_pic
+       WHERE id = ?`
+    )
+    .bind(id)
+    .first<{ id: string; event_id: string; bidang: string; nama_item: string }>();
+
+  if (!existing) {
+    return { status: 404, body: { ok: false, error: 'Item kebutuhan tidak ditemukan.' } };
+  }
+
+  const access = await getEventAccess(db, user, existing.event_id);
+  if (!access.ok) return access.result;
+  const lockErr = assertEventWritable(access.event);
+  if (lockErr) return lockErr;
+
+  if (
+    user.peran !== 'admin' &&
+    existing.bidang.trim().toLowerCase() !== user.bidang.trim().toLowerCase()
+  ) {
+    return {
+      status: 403,
+      body: { ok: false, error: 'Akses ditolak: item kebutuhan milik bidang lain.' }
+    };
+  }
+
+  await db.prepare(`DELETE FROM kebutuhan_pic WHERE id = ?`).bind(id).run();
+
+  await logAudit(db, {
+    eventId: existing.event_id,
+    actorEmail: user.email,
+    action: 'deleteNeed',
+    targetId: id,
+    detail: { bidang: existing.bidang, nama_item: existing.nama_item }
+  });
+
+  return { status: 200, body: { ok: true, id } };
+}
+
 

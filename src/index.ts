@@ -5,6 +5,7 @@ import {
   handleAddCategory,
   handleAddExpense,
   handleAddModal,
+  handleAddNeed,
   handleChangePin,
   handleCreateEvent,
   handleDeleteAlokasi,
@@ -12,6 +13,7 @@ import {
   handleDeleteCashReturn,
   handleDeleteExpense,
   handleDeleteModal,
+  handleDeleteNeed,
   handleEditExpense,
   handleGetAuditLogs,
   handleGetBootstrap,
@@ -23,7 +25,8 @@ import {
   handleSaveBudget,
   handleSaveUser,
   handleSetEventStatus,
-  handleToggleCategory
+  handleToggleCategory,
+  handleToggleNeed
 } from './handlers.js';
 import { handleOcrReceipt } from './ocr.js';
 import { serveMediaFile } from './storage.js';
@@ -307,6 +310,18 @@ export default {
           }
           case 'getAuditLogs': {
             const out = await handleGetAuditLogs(env.DB, user, req);
+            return jsonResponse(out.body, out.status, corsHeaders);
+          }
+          case 'addNeed': {
+            const out = await handleAddNeed(env.DB, user, req);
+            return jsonResponse(out.body, out.status, corsHeaders);
+          }
+          case 'toggleNeed': {
+            const out = await handleToggleNeed(env.DB, user, req);
+            return jsonResponse(out.body, out.status, corsHeaders);
+          }
+          case 'deleteNeed': {
+            const out = await handleDeleteNeed(env.DB, user, req);
             return jsonResponse(out.body, out.status, corsHeaders);
           }
           case 'addCategory': {

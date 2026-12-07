@@ -23,7 +23,13 @@ export const state = {
   pendingRoute: null,
   modalStack: [],
   reimbFilter: 'semua',
-  reimbSearch: ''
+  reimbSearch: '',
+  needs: [],
+  berandaSubtab: 'peti-kas',
+  needFilterStatus: 'semua',
+  needFilterBidang: 'semua',
+  activeNeedId: '',
+  activeNeedName: ''
 };
 
 export function resetEventState() {
@@ -37,4 +43,10 @@ export function resetEventState() {
   state.returnBuktiBase64 = '';
   state.selectedReimbIds = [];
   state.batchReimbIds = [];
+  state.needs = [];
+  state.berandaSubtab = 'peti-kas';
+  state.needFilterStatus = 'semua';
+  state.needFilterBidang = 'semua';
+  state.activeNeedId = '';
+  state.activeNeedName = '';
 }
