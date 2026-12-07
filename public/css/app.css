@@ -1483,6 +1483,77 @@ a.link {
   border-color: #ca8a04;
 }
 
+.install-banner {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.install-banner-inner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.install-banner-logo {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
+.install-banner-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.install-banner-title {
+  font-size: 13px;
+  font-weight: 900;
+  color: var(--gold);
+  line-height: 1.2;
+}
+
+.install-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.install-btn-cta {
+  padding: 7px 12px;
+  min-height: 34px;
+  font-size: 12px;
+  letter-spacing: 0.6px;
+}
+
+.install-close-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1.5px solid #476299;
+  background: rgba(15, 23, 42, 0.5);
+  color: #cbd5e1;
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+:root[data-theme="light"] .install-banner-title {
+  color: #1e3a8a;
+}
+
+:root[data-theme="light"] .install-close-btn {
+  background: #f1f5f9;
+  color: #334155;
+  border-color: #94a3b8;
+}
+
 /* ==================== PRINT / LPJ PDF ==================== */
 #printArea {
   display: none;

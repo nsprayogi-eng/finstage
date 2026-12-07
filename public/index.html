@@ -6,8 +6,9 @@
   <meta name="theme-color" content="#1b2a4a" />
   <title>FinStage — Powered by Baam Entertainment</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/finstage-192.png" />
+  <link rel="icon" type="image/png" sizes="512x512" href="./icons/finstage-512.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="./css/app.css" />
 </head>
 <body>
@@ -56,6 +57,20 @@
   </header>
 
   <main class="container">
+    <div id="installPwaCard" class="card navy install-banner hidden">
+      <div class="install-banner-inner">
+        <img src="./icons/finstage-192.png" alt="Logo FinStage" class="install-banner-logo" width="40" height="40" />
+        <div class="install-banner-text">
+          <div class="install-banner-title">Install FinStage di HP</div>
+          <div class="muted" style="font-size: 11px;">Akses lebih cepat &amp; tetap jalan saat sinyal venue lemah</div>
+        </div>
+        <div class="install-banner-actions">
+          <button type="button" class="btn btn-sm install-btn-cta" id="btnInstallPwa">INSTALL</button>
+          <button type="button" class="install-close-btn" id="btnDismissInstall" aria-label="Tutup ajakan install">✕</button>
+        </div>
+      </div>
+    </div>
+
     <div id="offlineBanner" class="alert alert-warn hidden">
       <div class="row-between" style="align-items: center; flex-wrap: wrap;">
         <span id="offlineText">0 transaksi menunggu sinkronisasi.</span>

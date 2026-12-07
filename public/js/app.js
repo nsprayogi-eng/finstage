@@ -82,6 +82,88 @@ if (splashEl) {
   $('splashBannerImg').addEventListener('error', dismissSplashBanner);
 }
 
+/* ==================== INSTALL PWA BANNER (KHUSUS USER HP / BELUM TERINSTALL) ==================== */
+let deferredInstallPrompt = null;
+let installBannerDismissed = false;
+
+function isStandalonePwa() {
+  const mq =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(display-mode: standalone)').matches;
+  return Boolean(
+    mq ||
+      (typeof navigator !== 'undefined' && navigator.standalone === true) ||
+      (typeof document !== 'undefined' && String(document.referrer || '').startsWith('android-app://'))
+  );
+}
+
+function isMobileClient() {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const narrow = typeof window !== 'undefined' && window.innerWidth <= 768;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || narrow;
+}
+
+function syncInstallBannerVisibility() {
+  const card = $('installPwaCard');
+  if (!card) return;
+  const shouldShow =
+    !isStandalonePwa() &&
+    !installBannerDismissed &&
+    (isMobileClient() || Boolean(deferredInstallPrompt));
+  card.classList.toggle('hidden', !shouldShow);
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  syncInstallBannerVisibility();
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  installBannerDismissed = true;
+  syncInstallBannerVisibility();
+  showGameToast('FINSTAGE BERHASIL DIINSTALL!', 'clear');
+});
+
+window.addEventListener('resize', syncInstallBannerVisibility);
+
+$('btnDismissInstall').addEventListener('click', () => {
+  installBannerDismissed = true;
+  syncInstallBannerVisibility();
+});
+
+$('btnInstallPwa').addEventListener('click', async () => {
+  if (deferredInstallPrompt) {
+    try {
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        deferredInstallPrompt = null;
+        installBannerDismissed = true;
+        syncInstallBannerVisibility();
+        return;
+      }
+    } catch (err) {
+      console.warn('PWA prompt error:', err);
+    }
+  }
+
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const isIos = /iPhone|iPad|iPod/i.test(ua);
+  await showConfirmModal(
+    isIos ? 'Install FinStage di iPhone / iPad' : 'Install Aplikasi FinStage',
+    isIos
+      ? '1. Ketuk tombol Bagikan (Share ⬆️) di bilah bawah/atas Safari.\n2. Pilih "Tambah ke Layar Utama" (Add to Home Screen).\n3. Ketuk "Tambah" — ikon logo FinStage akan terpasang di layar utama HP Anda.'
+      : '1. Ketuk menu titik tiga (⋮) di pojok kanan atas browser Chrome.\n2. Pilih "Tambahkan ke layar utama" atau "Install aplikasi".\n3. Ketuk "Install" agar ikon logo FinStage terpasang di layar utama HP Anda.',
+    'Mengerti',
+    false
+  );
+});
+
+syncInstallBannerVisibility();
+
 /* ==================== INISIALISASI TEMA, SUARA & SW ==================== */
 const savedTheme = readStore('finstage_theme', 'konser_theme', '');
 if (savedTheme) document.documentElement.setAttribute('data-theme', savedTheme);

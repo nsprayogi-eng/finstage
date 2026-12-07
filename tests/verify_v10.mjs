@@ -531,6 +531,15 @@ test('Aset Interface: Logo, 5 nav icons, banner depan splash, & avatar default c
   } finally {
     globalThis.localStorage = prevLS;
   }
+
+  // Verifikasi logo PWA install & tombol INSTALL untuk user HP
+  const manifest = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'manifest.json'), 'utf8'));
+  assert.ok(manifest.icons.some((i) => i.src === './icons/finstage-192.png'), 'manifest.json harus memakai logo finstage-192.png');
+  assert.ok(fs.existsSync(path.join(PUBLIC_DIR, 'icons/apple-touch-icon.png')), 'apple-touch-icon.png hilang');
+  assert.ok(html.includes('./icons/finstage-192.png') && html.includes('./icons/apple-touch-icon.png'), 'Link icon PWA FinStage tidak lengkap di index.html');
+  assert.ok(/id="btnInstallPwa"[^>]*>INSTALL<\/button>/.test(html), 'Tombol INSTALL PWA di halaman utama hilang');
+  const appJs = fs.readFileSync(path.join(PUBLIC_DIR, 'js/app.js'), 'utf8');
+  assert.ok(appJs.includes('beforeinstallprompt') && appJs.includes('syncInstallBannerVisibility'), 'Logika PWA INSTALL banner hilang di app.js');
 });
 
 console.log(`\nALL ${passed} TESTS PASSED!`);
