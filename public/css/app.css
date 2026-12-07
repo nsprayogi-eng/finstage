@@ -1524,6 +1524,22 @@ a.link {
   flex-shrink: 0;
 }
 
+.alok-no-pic-hint {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1.5px dashed #d97706;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-ink);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 :root[data-theme="light"] .hero-avatar-frame {
   background: radial-gradient(circle at 30% 30%, #e2e8f0 0%, #cbd5e1 100%);
   border-color: #1e3a8a;

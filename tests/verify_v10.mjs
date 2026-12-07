@@ -574,6 +574,17 @@ test('Aset Interface: Logo, 5 nav icons, banner depan splash, & avatar default c
   assert.equal(unstartedPic.noBudgetYet, true);
   assert.equal(unstartedPic.persenTersisa, 0);
   assert.ok(appJs.includes('xp <= 0 ? 0'), 'xpBar harus 0% saat 0 XP');
+
+  // Verifikasi dropdown alokBidang berasal dari akun PIC terdaftar aktif
+  assert.ok(
+    html.includes('<select id="alokBidang">') && html.includes('id="btnGoCreatePic"'),
+    'Tujuan Kas PIC harus berupa dropdown <select id="alokBidang"> dengan tombol cepat buat PIC'
+  );
+  assert.ok(
+    appJs.includes('populateRegisteredPicAllocationDropdown') &&
+      appJs.includes("u.peran !== 'pic' || u.aktif === false"),
+    'Dropdown alokBidang harus terhubung ke daftar akun PIC aktif yang terdaftar'
+  );
 });
 
 console.log(`\nALL ${passed} TESTS PASSED!`);

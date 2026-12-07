@@ -292,8 +292,14 @@
           <input type="text" id="modSumber" placeholder="Contoh: Kas Baam / Sponsor" />
         </div>
         <div id="wrapAlokasiBidang" class="hidden">
-          <label for="alokBidang">Bidang Tujuan Kas PIC</label>
-          <input type="text" id="alokBidang" placeholder="Contoh: Produksi" list="listBidangDatalist" />
+          <label for="alokBidang">Tujuan Kas PIC (Akun Terdaftar)</label>
+          <select id="alokBidang">
+            <option value="">-- Memuat akun PIC terdaftar --</option>
+          </select>
+          <div id="alokNoPicHint" class="alok-no-pic-hint hidden">
+            <span>Belum ada akun PIC aktif. Buat akun PIC terlebih dahulu di Tab Akun.</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnGoCreatePic">+ Buat Akun PIC</button>
+          </div>
         </div>
         <datalist id="listBidangDatalist"></datalist>
         <label for="modCatatan">Catatan (opsional)</label>

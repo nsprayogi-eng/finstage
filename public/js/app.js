@@ -1564,10 +1564,18 @@ $('btnSimpanKasInduk').addEventListener('click', async () => {
       });
       showGameToast('MODAL BERHASIL DISIMPAN!', 'clear');
     } else {
+      const targetBidang = $('alokBidang').value.trim();
+      if (!targetBidang) {
+        return showMsg(
+          'modalMsg',
+          'Pilih tujuan Kas PIC terlebih dahulu. Jika daftar kosong, buat akun PIC aktif di Tab Akun.',
+          'danger'
+        );
+      }
       await apiCall('addAlokasi', {
         tanggal: $('modTanggal').value,
         nominal: nominalVal,
-        bidang: $('alokBidang').value.trim(),
+        bidang: targetBidang,
         catatan: $('modCatatan').value.trim()
       });
       showGameToast('DANA DIKIRIM KE PIC!', 'coin');
@@ -1583,6 +1591,12 @@ $('btnSimpanKasInduk').addEventListener('click', async () => {
   }
 });
 
+$('btnGoCreatePic').addEventListener('click', () => {
+  switchTab('akun', true);
+  openAccSection('accBodyUsers');
+  $('usrFormBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
 /* ==================== KATEGORI & OCR ==================== */
 function dedupeCaseInsensitive(items) {
   const map = new Map();
@@ -1593,6 +1607,48 @@ function dedupeCaseInsensitive(items) {
     if (!map.has(key)) map.set(key, clean);
   }
   return [...map.values()];
+}
+
+function populateRegisteredPicAllocationDropdown() {
+  const sel = $('alokBidang');
+  const hint = $('alokNoPicHint');
+  if (!sel) return;
+
+  const isAdmin = state.user && state.user.peran === 'admin';
+  if (!isAdmin) return;
+
+  const byBidang = new Map();
+  (cachedUsers || []).forEach((u) => {
+    if (u.peran !== 'pic' || u.aktif === false) return;
+    const cleanBidang = String(u.bidang || '').trim();
+    if (!cleanBidang || cleanBidang.toLowerCase() === 'semua') return;
+    const key = cleanBidang.toLowerCase();
+    if (!byBidang.has(key)) {
+      byBidang.set(key, { bidang: cleanBidang, pics: [] });
+    }
+    const label = u.nama ? `${u.nama} (${u.email})` : u.email;
+    if (label) byBidang.get(key).pics.push(label);
+  });
+
+  const groups = [...byBidang.values()].sort((a, b) => a.bidang.localeCompare(b.bidang));
+  const prevVal = sel.value;
+
+  if (!groups.length) {
+    sel.innerHTML = `<option value="">-- Belum ada akun PIC aktif --</option>`;
+    sel.value = '';
+    sel.disabled = true;
+    if (hint) hint.classList.remove('hidden');
+    return;
+  }
+
+  sel.disabled = false;
+  if (hint) hint.classList.add('hidden');
+  sel.innerHTML = groups
+    .map((g) => `<option value="${escapeHtml(g.bidang)}">${escapeHtml(g.bidang)} — ${escapeHtml(g.pics.join(', '))}</option>`)
+    .join('');
+
+  const matched = groups.find((g) => g.bidang.toLowerCase() === String(prevVal || '').trim().toLowerCase());
+  sel.value = matched ? matched.bidang : groups[0].bidang;
 }
 
 function populateBidangDropdown() {
@@ -1614,9 +1670,10 @@ function populateBidangDropdown() {
   }
   $('inpBidang').disabled = !isAdmin;
 
-  $('listBidangDatalist').innerHTML = dedupeCaseInsensitive(
-    state.categories.map((c) => c.bidang)
-  )
+  $('listBidangDatalist').innerHTML = dedupeCaseInsensitive([
+    ...state.categories.map((c) => c.bidang),
+    ...(cachedUsers || []).filter((u) => u.peran === 'pic' && u.aktif !== false).map((u) => u.bidang)
+  ])
     .map((b) => `<option value="${escapeHtml(b)}">`)
     .join('');
 
@@ -1637,6 +1694,7 @@ function populateBidangDropdown() {
   }
   populateKategoriDropdown('inpBidang', 'inpKategori');
   populateNeedDropdowns();
+  populateRegisteredPicAllocationDropdown();
 }
 
 function populateKategoriDropdown(bidangElId, katElId) {
@@ -3373,6 +3431,7 @@ async function loadUsersList() {
     const activeCount = cachedUsers.filter((u) => u.aktif !== false).length;
     $('accSubUsers').textContent = `${activeCount} aktif • ${cachedUsers.length} akun terdaftar`;
     populateNeedDropdowns();
+    populateRegisteredPicAllocationDropdown();
     renderUsrBidangQuickChips();
     renderUsersListUI();
   } catch (e) {
