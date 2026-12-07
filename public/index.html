@@ -372,15 +372,21 @@
         <div class="card" id="cardNeedList">
           <h3>Daftar Kebutuhan PIC</h3>
           <div id="needListMsg"></div>
-          <div class="grid-2" style="margin-bottom: 10px;">
-            <select id="filterNeedStatus">
-              <option value="semua">Semua Status</option>
-              <option value="LISTED">LISTED</option>
-              <option value="COMPLETE">COMPLETE</option>
-            </select>
-            <select id="filterNeedBidang" class="hidden">
-              <option value="semua">Semua Bidang</option>
-            </select>
+          <div class="need-filter-bar" id="needFilterBar">
+            <div class="need-filter-item">
+              <span class="need-filter-sym" aria-hidden="true">⛃</span>
+              <select id="filterNeedStatus" class="select-text-only" aria-label="Filter status kebutuhan">
+                <option value="semua">Semua Status</option>
+                <option value="LISTED">LISTED</option>
+                <option value="COMPLETE">COMPLETE</option>
+              </select>
+            </div>
+            <div class="need-filter-item" id="wrapFilterNeedBidang">
+              <span class="need-filter-sym" aria-hidden="true">🏷️</span>
+              <select id="filterNeedBidang" class="select-text-only" aria-label="Filter bidang kebutuhan">
+                <option value="semua">Semua Bidang</option>
+              </select>
+            </div>
           </div>
           <div id="listNeeds" class="muted">Belum ada item kebutuhan.</div>
         </div>

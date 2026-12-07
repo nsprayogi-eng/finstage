@@ -540,6 +540,11 @@ test('Aset Interface: Logo, 5 nav icons, banner depan splash, & avatar default c
   assert.ok(/id="btnInstallPwa"[^>]*>INSTALL<\/button>/.test(html), 'Tombol INSTALL PWA di halaman utama hilang');
   const appJs = fs.readFileSync(path.join(PUBLIC_DIR, 'js/app.js'), 'utf8');
   assert.ok(appJs.includes('beforeinstallprompt') && appJs.includes('syncInstallBannerVisibility'), 'Logika PWA INSTALL banner hilang di app.js');
+
+  const css = fs.readFileSync(path.join(PUBLIC_DIR, 'css/app.css'), 'utf8');
+  assert.ok(html.includes('need-filter-bar') && html.includes('select-text-only'), 'Filter dropdown teks bersimbol di Daftar Kebutuhan PIC tidak ditemukan');
+  assert.ok(/\.select-text-only\s*\{[\s\S]*?border:\s*none;[\s\S]*?background-color:\s*transparent;/.test(css), 'Style .select-text-only tanpa bingkai putih hilang di app.css');
+  assert.ok(appJs.includes('collectPicFilterBidangs') && appJs.includes('String(n.bidang || \'\').trim().toLowerCase() === myBidangKey'), 'Isolasi filter bidang PIC di Daftar Kebutuhan tidak lengkap');
 });
 
 console.log(`\nALL ${passed} TESTS PASSED!`);

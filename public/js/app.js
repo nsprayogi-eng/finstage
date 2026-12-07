@@ -877,8 +877,8 @@ function enterEventApp(shouldFetch, initialTab = 'beranda', replaceRoute = false
   $('wrapAdminRabForm').classList.toggle('hidden', !isAdmin);
   $('wrapRetBidang').classList.toggle('hidden', !isAdmin);
   $('cardReimbSummaryByKru').classList.toggle('hidden', !isAdmin);
-  $('filterNeedBidang').classList.toggle('hidden', !isAdmin);
   $('wrapAdminNeedChips').classList.toggle('hidden', !isAdmin);
+  populateNeedDropdowns();
 
   $('inpBankNama').value = (state.user && state.user.bank_nama) || '';
   $('inpBankRekening').value = (state.user && state.user.bank_rekening) || '';
@@ -1721,6 +1721,24 @@ function populateNeedKategoriDropdown() {
     unique.map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('');
 }
 
+function collectPicFilterBidangs() {
+  const seen = new Map();
+  const addBidang = (raw) => {
+    const clean = String(raw || '').trim();
+    if (!clean || clean.toLowerCase() === 'semua') return;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) seen.set(key, clean);
+  };
+  (cachedUsers || []).forEach((u) => {
+    if (u.peran === 'pic' && u.aktif !== false) addBidang(u.bidang);
+  });
+  (state.dashboard && state.dashboard.picWallets ? state.dashboard.picWallets : []).forEach((w) =>
+    addBidang(w.bidang)
+  );
+  (state.needs || []).forEach((n) => addBidang(n.bidang));
+  return [...seen.values()];
+}
+
 function populateNeedDropdowns() {
   const isAdmin = state.user && state.user.peran === 'admin';
   const knownBidangs = collectKnownBidangs();
@@ -1737,19 +1755,25 @@ function populateNeedDropdowns() {
     }
     $('needBidang').disabled = false;
 
+    const picBidangs = collectPicFilterBidangs();
     const prevFilter = state.needFilterBidang || 'semua';
     $('filterNeedBidang').innerHTML =
       `<option value="semua">Semua Bidang</option>` +
-      knownBidangs.map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
-    const matchedFilter = knownBidangs.find((b) => b.toLowerCase() === prevFilter.toLowerCase());
+      picBidangs.map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
+    const matchedFilter = picBidangs.find((b) => b.toLowerCase() === prevFilter.toLowerCase());
     state.needFilterBidang = matchedFilter || 'semua';
     $('filterNeedBidang').value = state.needFilterBidang;
+    $('filterNeedBidang').disabled = false;
   } else {
     const picBidang = (state.user && state.user.bidang) || 'Produksi';
     $('needBidang').innerHTML = `<option value="${escapeHtml(picBidang)}">${escapeHtml(picBidang)}</option>`;
     $('needBidang').value = picBidang;
     $('needBidang').disabled = true;
-    state.needFilterBidang = 'semua';
+
+    $('filterNeedBidang').innerHTML = `<option value="${escapeHtml(picBidang)}">${escapeHtml(picBidang)}</option>`;
+    $('filterNeedBidang').value = picBidang;
+    $('filterNeedBidang').disabled = true;
+    state.needFilterBidang = picBidang;
   }
 
   populateNeedKategoriDropdown();
@@ -1804,8 +1828,11 @@ function startShoppingFromNeed(needId) {
 }
 
 function renderNeeds() {
-  const needs = state.needs || [];
   const isAdmin = Boolean(state.user && state.user.peran === 'admin');
+  const myBidangKey = String((state.user && state.user.bidang) || '').trim().toLowerCase();
+  const needs = (state.needs || []).filter((n) =>
+    isAdmin ? true : String(n.bidang || '').trim().toLowerCase() === myBidangKey
+  );
   const isLocked = Boolean(state.dashboard && state.dashboard.eventStatus === 'selesai');
 
   const total = needs.length;
@@ -1824,7 +1851,7 @@ function renderNeeds() {
 
   $('cardAddNeed').classList.toggle('hidden', isLocked);
   $('btnTambahNeed').disabled = isLocked;
-  $('filterNeedBidang').classList.toggle('hidden', !isAdmin);
+  $('filterNeedBidang').classList.remove('hidden');
 
   if (isAdmin) {
     const byBidang = new Map();
