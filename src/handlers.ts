@@ -1,7 +1,12 @@
 import { getAccessibleEvents, revokeAllUserSessions } from './auth.js';
 import { generatePrefixedId, hashPinPbkdf2 } from './crypto.js';
 import { deleteMediaByUrl, saveMediaImage, StorageValidationError } from './storage.js';
+import { SUPER_ADMIN_EMAIL } from './types.js';
 import type { ApiRequestPayload, ApiResponse, EventRecord, UserRecord } from './types.js';
+
+function isSuperAdminEmail(email: string): boolean {
+  return email.trim().toLowerCase() === SUPER_ADMIN_EMAIL;
+}
 
 export interface HandlerResult {
   status: number;
@@ -1724,7 +1729,7 @@ export async function handleGetUsers(db: D1Database, user: UserRecord): Promise<
     .prepare(
       `SELECT LOWER(email) AS email, nama, peran, bidang, aktif, bank_nama, bank_rekening, bank_atas_nama
        FROM users
-       ORDER BY peran ASC, nama ASC`
+       ORDER BY CASE WHEN LOWER(email) = 'admin@finstage.id' THEN 0 ELSE 1 END ASC, peran ASC, nama ASC`
     )
     .all<{
       email: string;
@@ -1747,6 +1752,7 @@ export async function handleGetUsers(db: D1Database, user: UserRecord): Promise<
         peran: u.peran === 'admin' ? 'admin' : 'pic',
         bidang: u.bidang,
         aktif: u.aktif === 1,
+        is_super_admin: isSuperAdminEmail(u.email),
         bank_nama: u.bank_nama || '',
         bank_rekening: u.bank_rekening || '',
         bank_atas_nama: u.bank_atas_nama || ''
@@ -1772,6 +1778,32 @@ export async function handleSaveUser(
 
   if (!email || !nama || (peran === 'pic' && !bidang)) {
     return { status: 400, body: { ok: false, error: 'Email, nama, dan bidang wajib diisi.' } };
+  }
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { status: 400, body: { ok: false, error: 'Format email pengguna tidak valid.' } };
+  }
+
+  if (isSuperAdminEmail(email)) {
+    if (!isSuperAdminEmail(actor.email)) {
+      return {
+        status: 403,
+        body: { ok: false, error: 'Hanya Super Admin yang dapat mengubah akun Super Admin.' }
+      };
+    }
+    if (peran !== 'admin') {
+      return {
+        status: 403,
+        body: { ok: false, error: 'Peran Super Admin tidak dapat diubah menjadi PIC.' }
+      };
+    }
+  }
+
+  if (email === actor.email.trim().toLowerCase() && peran !== 'admin') {
+    return {
+      status: 403,
+      body: { ok: false, error: 'Anda tidak dapat menurunkan peran akun Anda sendiri.' }
+    };
   }
 
   const existing = await db
@@ -1840,6 +1872,141 @@ export async function handleSaveUser(
   });
 
   return { status: 200, body: { ok: true, mode: 'created' } };
+}
+
+export async function handleToggleUserStatus(
+  db: D1Database,
+  actor: UserRecord,
+  req: ApiRequestPayload
+): Promise<HandlerResult> {
+  if (actor.peran !== 'admin') {
+    return { status: 403, body: { ok: false, error: 'Hanya admin.' } };
+  }
+
+  const targetEmail = String(req.target_email || '').trim().toLowerCase();
+  if (!targetEmail) {
+    return { status: 400, body: { ok: false, error: 'Email pengguna target wajib diisi.' } };
+  }
+
+  if (isSuperAdminEmail(targetEmail)) {
+    return {
+      status: 403,
+      body: { ok: false, error: 'Akun Super Admin utama tidak dapat dinonaktifkan.' }
+    };
+  }
+
+  if (targetEmail === actor.email.trim().toLowerCase()) {
+    return {
+      status: 403,
+      body: { ok: false, error: 'Anda tidak dapat menonaktifkan akun Anda sendiri.' }
+    };
+  }
+
+  const existing = await db
+    .prepare(`SELECT email, nama, peran, aktif FROM users WHERE email = ?`)
+    .bind(targetEmail)
+    .first<{ email: string; nama: string; peran: string; aktif: number }>();
+
+  if (!existing) {
+    return { status: 404, body: { ok: false, error: 'Pengguna tidak ditemukan.' } };
+  }
+
+  if (existing.peran === 'admin' && !isSuperAdminEmail(actor.email)) {
+    return {
+      status: 403,
+      body: { ok: false, error: 'Hanya Super Admin yang dapat mengubah status sesama Admin.' }
+    };
+  }
+
+  let nextAktif: 0 | 1;
+  if (req.aktif === undefined || req.aktif === null || req.aktif === '') {
+    nextAktif = existing.aktif === 1 ? 0 : 1;
+  } else {
+    const raw = String(req.aktif).trim().toLowerCase();
+    nextAktif =
+      req.aktif === true || req.aktif === 1 || raw === 'true' || raw === '1' || raw === 'ya'
+        ? 1
+        : 0;
+  }
+
+  await db
+    .prepare(`UPDATE users SET aktif = ?, updated_at = ? WHERE email = ?`)
+    .bind(nextAktif, new Date().toISOString(), targetEmail)
+    .run();
+
+  if (nextAktif === 0) {
+    await revokeAllUserSessions(db, targetEmail);
+  }
+
+  await logAudit(db, {
+    actorEmail: actor.email,
+    action: 'toggleUserStatus',
+    targetId: targetEmail,
+    detail: { aktif: nextAktif === 1 }
+  });
+
+  return { status: 200, body: { ok: true, email: targetEmail, aktif: nextAktif === 1 } };
+}
+
+export async function handleDeleteUser(
+  db: D1Database,
+  actor: UserRecord,
+  req: ApiRequestPayload
+): Promise<HandlerResult> {
+  if (actor.peran !== 'admin') {
+    return { status: 403, body: { ok: false, error: 'Hanya admin.' } };
+  }
+
+  const targetEmail = String(req.target_email || '').trim().toLowerCase();
+  if (!targetEmail) {
+    return { status: 400, body: { ok: false, error: 'Email pengguna target wajib diisi.' } };
+  }
+
+  if (isSuperAdminEmail(targetEmail)) {
+    return {
+      status: 403,
+      body: { ok: false, error: 'Akun Super Admin utama tidak dapat dihapus.' }
+    };
+  }
+
+  if (targetEmail === actor.email.trim().toLowerCase()) {
+    return {
+      status: 403,
+      body: { ok: false, error: 'Anda tidak dapat menghapus akun Anda sendiri.' }
+    };
+  }
+
+  const existing = await db
+    .prepare(`SELECT email, nama, peran, bidang FROM users WHERE email = ?`)
+    .bind(targetEmail)
+    .first<{ email: string; nama: string; peran: string; bidang: string }>();
+
+  if (!existing) {
+    return { status: 404, body: { ok: false, error: 'Pengguna tidak ditemukan.' } };
+  }
+
+  if (existing.peran === 'admin' && !isSuperAdminEmail(actor.email)) {
+    return {
+      status: 403,
+      body: { ok: false, error: 'Hanya Super Admin yang dapat menghapus akun Admin.' }
+    };
+  }
+
+  await db.batch([
+    db.prepare(`DELETE FROM sessions WHERE email = ?`).bind(targetEmail),
+    db.prepare(`DELETE FROM event_members WHERE email = ?`).bind(targetEmail),
+    db.prepare(`DELETE FROM login_attempts WHERE attempt_key LIKE ?`).bind(`%:${targetEmail}`),
+    db.prepare(`DELETE FROM users WHERE email = ?`).bind(targetEmail)
+  ]);
+
+  await logAudit(db, {
+    actorEmail: actor.email,
+    action: 'deleteUser',
+    targetId: targetEmail,
+    detail: { nama: existing.nama, peran: existing.peran, bidang: existing.bidang }
+  });
+
+  return { status: 200, body: { ok: true, email: targetEmail } };
 }
 
 export async function handleChangePin(

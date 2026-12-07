@@ -5,6 +5,7 @@ import {
   timingSafeEqualStrings,
   verifyPin
 } from './crypto.js';
+import { SUPER_ADMIN_EMAIL } from './types.js';
 import type { ApiRequestPayload, ApiResponse, EventRecord, UserRecord } from './types.js';
 
 const MAX_PAIR_FAIL = 5;
@@ -208,11 +209,13 @@ export async function handleLogin(
     .bind(tokenHash, row.email, expiresAt, clientIp, nowSec)
     .run();
 
+  const cleanRowEmail = row.email.trim().toLowerCase();
   const user: UserRecord = {
-    email: row.email.toLowerCase(),
+    email: cleanRowEmail,
     nama: row.nama,
     peran: row.peran === 'admin' ? 'admin' : 'pic',
     bidang: row.bidang,
+    is_super_admin: cleanRowEmail === SUPER_ADMIN_EMAIL,
     bank_nama: row.bank_nama || '',
     bank_rekening: row.bank_rekening || '',
     bank_atas_nama: row.bank_atas_nama || ''
@@ -299,13 +302,15 @@ export async function authenticateSession(
     );
   }
 
+  const cleanEmailAddr = row.email.trim().toLowerCase();
   return {
     tokenHash,
     user: {
-      email: row.email.trim().toLowerCase(),
+      email: cleanEmailAddr,
       nama: row.nama,
       peran: row.peran === 'admin' ? 'admin' : 'pic',
       bidang: row.bidang,
+      is_super_admin: cleanEmailAddr === SUPER_ADMIN_EMAIL,
       bank_nama: row.bank_nama || '',
       bank_rekening: row.bank_rekening || '',
       bank_atas_nama: row.bank_atas_nama || ''

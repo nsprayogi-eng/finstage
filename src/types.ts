@@ -1,3 +1,5 @@
+export const SUPER_ADMIN_EMAIL = 'admin@finstage.id';
+
 export type UserRole = 'admin' | 'pic';
 
 export interface UserRecord {
@@ -5,6 +7,7 @@ export interface UserRecord {
   nama: string;
   peran: UserRole;
   bidang: string;
+  is_super_admin?: boolean;
   bank_nama?: string;
   bank_rekening?: string;
   bank_atas_nama?: string;
@@ -45,7 +48,7 @@ export interface ApiRequestPayload {
   allow_duplicate?: boolean;
   tgl_reimburs?: string;
   buktiBase64?: string;
-  aktif?: string;
+  aktif?: string | boolean | number;
   target_email?: string;
   nama?: string;
   peran?: string;

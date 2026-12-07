@@ -14,6 +14,7 @@ import {
   handleDeleteExpense,
   handleDeleteModal,
   handleDeleteNeed,
+  handleDeleteUser,
   handleEditExpense,
   handleGetAuditLogs,
   handleGetBootstrap,
@@ -26,7 +27,8 @@ import {
   handleSaveUser,
   handleSetEventStatus,
   handleToggleCategory,
-  handleToggleNeed
+  handleToggleNeed,
+  handleToggleUserStatus
 } from './handlers.js';
 import { handleOcrReceipt } from './ocr.js';
 import { serveMediaFile } from './storage.js';
@@ -338,6 +340,14 @@ export default {
           }
           case 'saveUser': {
             const out = await handleSaveUser(env.DB, user, req);
+            return jsonResponse(out.body, out.status, corsHeaders);
+          }
+          case 'toggleUserStatus': {
+            const out = await handleToggleUserStatus(env.DB, user, req);
+            return jsonResponse(out.body, out.status, corsHeaders);
+          }
+          case 'deleteUser': {
+            const out = await handleDeleteUser(env.DB, user, req);
             return jsonResponse(out.body, out.status, corsHeaders);
           }
           case 'changePin': {

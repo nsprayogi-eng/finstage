@@ -46,6 +46,18 @@ async function apiPost(
   return { status: res.status, headers: res.headers, json: (await res.json()) as Record<string, unknown> };
 }
 
+const TEST_PIC_PIN_HASH =
+  'pbkdf2$100000$ee1754fc4c5f697645d7fd115fe16656$a685e5d6cec5569f3cfc57814b1966551af289e1af519153b617d0d19bdf5423';
+
+async function ensureTestPic(): Promise<void> {
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO users (email, nama, pin_hash, peran, bidang, aktif, created_at, updated_at)
+     VALUES ('pic.produksi@konser.id', 'PIC Produksi', ?, 'pic', 'Produksi', 1, '2026-12-01', '2026-12-01')`
+  )
+    .bind(TEST_PIC_PIN_HASH)
+    .run();
+}
+
 describe('FinStage v10 Worker Integration Tests', () => {
   it('serves static PWA index.html and API health endpoint', async () => {
     const healthRes = await SELF.fetch('http://localhost:8787/api/health');
@@ -61,14 +73,29 @@ describe('FinStage v10 Worker Integration Tests', () => {
   });
 
   it('supports seeded PBKDF2 login and auto-upgrades legacy sha256 PIN hash', async () => {
-    const adminLogin = await apiPost({
+    const removedAdmin = await apiPost({
       action: 'login',
       email: 'admin@konser.id',
+      pin: '0123'
+    });
+    expect(removedAdmin.status).toBe(401);
+
+    const removedPic = await apiPost({
+      action: 'login',
+      email: 'pic.produksi@konser.id',
+      pin: '1111'
+    });
+    expect(removedPic.status).toBe(401);
+
+    const adminLogin = await apiPost({
+      action: 'login',
+      email: 'admin@finstage.id',
       pin: '0123'
     });
     expect(adminLogin.status).toBe(200);
     expect(adminLogin.json.ok).toBe(true);
     expect(typeof adminLogin.json.token).toBe('string');
+    expect((adminLogin.json.user as Record<string, unknown>).is_super_admin).toBe(true);
 
     const legacyHash = 'sha256:' + (await sha256Hex('legacy@konser.id:5678'));
     await env.DB.prepare(
@@ -95,21 +122,21 @@ describe('FinStage v10 Worker Integration Tests', () => {
     const attackerIp = '203.0.113.99';
     for (let i = 0; i < 5; i++) {
       const fail = await apiPost(
-        { action: 'login', email: 'admin@konser.id', pin: '9999' },
+        { action: 'login', email: 'admin@finstage.id', pin: '9999' },
         { ip: attackerIp }
       );
       expect(fail.status).toBe(401);
     }
 
     const lockedForAttacker = await apiPost(
-      { action: 'login', email: 'admin@konser.id', pin: '0123' },
+      { action: 'login', email: 'admin@finstage.id', pin: '0123' },
       { ip: attackerIp }
     );
     expect(lockedForAttacker.status).toBe(429);
     expect(lockedForAttacker.json.code).toBe('RATE_LIMITED');
 
     const realAdmin = await apiPost(
-      { action: 'login', email: 'admin@konser.id', pin: '0123' },
+      { action: 'login', email: 'admin@finstage.id', pin: '0123' },
       { ip: '198.51.100.2' }
     );
     expect(realAdmin.status).toBe(200);
@@ -139,9 +166,10 @@ describe('FinStage v10 Worker Integration Tests', () => {
   });
 
   it('calculates net budget with unpaid reimburs, case-insensitive bidang, idempotency, R2 media cleanup, and locks', async () => {
+    await ensureTestPic();
     const adminLogin = await apiPost({
       action: 'login',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       pin: '0123'
     });
     const adminToken = adminLogin.json.token as string;
@@ -156,7 +184,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // 1. Admin buat event baru
     const evRes = await apiPost({
       action: 'createEvent',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       nama_event: 'Konser Uji Coba',
       tanggal_event: '2026-12-20'
@@ -167,7 +195,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // 2. Admin tambah modal 10jt & alokasi ke "produksi" (huruf kecil) 3jt
     await apiPost({
       action: 'addModal',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       tanggal: '2026-12-10',
@@ -176,7 +204,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     });
     await apiPost({
       action: 'addAlokasi',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       tanggal: '2026-12-10',
@@ -262,7 +290,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // 8. Verifikasi dashboard Admin: sisaEvent 10jt, belumReimburs 8.5jt, sisaBersihEvent 1.5jt, 85%, kritis true
     const adminBoot = await apiPost({
       action: 'getBootstrap',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId
     });
@@ -283,7 +311,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // 10. Proses Reimburs + idempotency
     const reimbRes = await apiPost({
       action: 'markReimbursed',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       id: 'EXP-TEST-1',
       tgl_reimburs: '2026-12-12',
@@ -295,7 +323,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const reimbTwice = await apiPost({
       action: 'markReimbursed',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       id: 'EXP-TEST-1',
       tgl_reimburs: '2026-12-12'
@@ -306,7 +334,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // 11. Hapus pengeluaran harus membersihkan nota dan bukti TF dari storage
     const delRes = await apiPost({
       action: 'deleteExpense',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       id: 'EXP-TEST-1'
     });
@@ -320,7 +348,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // 12. Kunci event -> tambah pengeluaran ditolak (EVENT_LOCKED)
     const lockRes = await apiPost({
       action: 'setEventStatus',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       status: 'selesai'
@@ -329,7 +357,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const lockedAdd = await apiPost({
       action: 'addExpense',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       tanggal: '2026-12-12',
@@ -346,7 +374,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     const envNoR2 = { ...env, BUCKET: undefined } as unknown as Env;
 
     const loginRes = await apiPost(
-      { action: 'login', email: 'admin@konser.id', pin: '0123' },
+      { action: 'login', email: 'admin@finstage.id', pin: '0123' },
       { customEnv: envNoR2 }
     );
     const adminToken = loginRes.json.token as string;
@@ -356,7 +384,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     const expRes = await apiPost(
       {
         action: 'addExpense',
-        email: 'admin@konser.id',
+        email: 'admin@finstage.id',
         token: adminToken,
         event_id: 'EVT-DEFAULT',
         client_id: 'EXP-D1-CHUNK',
@@ -396,7 +424,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     await apiPost(
       {
         action: 'deleteExpense',
-        email: 'admin@konser.id',
+        email: 'admin@finstage.id',
         token: adminToken,
         id: 'EXP-D1-CHUNK'
       },
@@ -412,9 +440,10 @@ describe('FinStage v10 Worker Integration Tests', () => {
   });
 
   it('revokes old sessions on changePin and admin saveUser PIN reset', async () => {
+    await ensureTestPic();
     const adminLogin = await apiPost({
       action: 'login',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       pin: '0123'
     });
     const adminToken = adminLogin.json.token as string;
@@ -459,7 +488,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // Admin reset PIN PIC -> token B juga ikut dicabut
     const resetRes = await apiPost({
       action: 'saveUser',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       target_email: 'pic.produksi@konser.id',
       nama: 'PIC Produksi',
@@ -481,7 +510,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
   it('supports ocrReceipt, deleteModal, deleteAlokasi, and editExpense on inactive category', async () => {
     const adminLogin = await apiPost({
       action: 'login',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       pin: '0123'
     });
     const adminToken = adminLogin.json.token as string;
@@ -489,7 +518,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // 1. Add & delete modal and allocation
     const modAdd = await apiPost({
       action: 'addModal',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: 'EVT-DEFAULT',
       tanggal: '2026-12-01',
@@ -499,7 +528,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     expect(modAdd.status).toBe(200);
     const modDel = await apiPost({
       action: 'deleteModal',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       id: modAdd.json.id
     });
@@ -507,7 +536,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const alokAdd = await apiPost({
       action: 'addAlokasi',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: 'EVT-DEFAULT',
       tanggal: '2026-12-01',
@@ -517,7 +546,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     expect(alokAdd.status).toBe(200);
     const alokDel = await apiPost({
       action: 'deleteAlokasi',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       id: alokAdd.json.id
     });
@@ -526,7 +555,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // 2. Edit expense retains original category even after Admin deactivates it
     await apiPost({
       action: 'addCategory',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: 'EVT-DEFAULT',
       bidang: 'Produksi',
@@ -534,7 +563,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     });
     const bootRes = await apiPost({
       action: 'getBootstrap',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: 'EVT-DEFAULT'
     });
@@ -544,7 +573,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const expAdd = await apiPost({
       action: 'addExpense',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: 'EVT-DEFAULT',
       client_id: 'EXP-INACTIVE-CAT',
@@ -558,7 +587,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     await apiPost({
       action: 'toggleCategory',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       id: tempCat!.id,
       aktif: 'tidak'
@@ -566,7 +595,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const editInactive = await apiPost({
       action: 'editExpense',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       id: 'EXP-INACTIVE-CAT',
       tanggal: '2026-12-02',
@@ -597,7 +626,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     const ocrOk = await apiPost(
       {
         action: 'ocrReceipt',
-        email: 'admin@konser.id',
+        email: 'admin@finstage.id',
         token: adminToken,
         event_id: 'EVT-DEFAULT',
         bidang: 'Produksi',
@@ -615,7 +644,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     const ocrNoAi = await apiPost(
       {
         action: 'ocrReceipt',
-        email: 'admin@konser.id',
+        email: 'admin@finstage.id',
         token: adminToken,
         event_id: 'EVT-DEFAULT',
         bidang: 'Produksi',
@@ -627,9 +656,10 @@ describe('FinStage v10 Worker Integration Tests', () => {
   });
 
   it('supports Tahap 3 EO workflows: Kru bank info, batch reimburs with shared media refcount, cash return identity, RAB pagu, and Admin audit trail', async () => {
+    await ensureTestPic();
     const adminLogin = await apiPost({
       action: 'login',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       pin: '0123'
     });
     const adminToken = adminLogin.json.token as string;
@@ -656,7 +686,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // Create dedicated test event
     const evRes = await apiPost({
       action: 'createEvent',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       nama_event: 'Tahap 3 EO Festival',
       tanggal_event: '2026-12-28'
@@ -666,7 +696,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // Seed modal & allocation
     await apiPost({
       action: 'addModal',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       tanggal: '2026-12-20',
@@ -675,7 +705,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     });
     await apiPost({
       action: 'addAlokasi',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       tanggal: '2026-12-20',
@@ -686,7 +716,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // 2. RAB / Pagu Anggaran per bidang
     const saveRabRes = await apiPost({
       action: 'saveBudget',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       bidang: 'Produksi',
@@ -765,7 +795,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // Verify bootstrap accounting identity & RAB & bank map before batch reimburse
     const adminBoot1 = await apiPost({
       action: 'getBootstrap',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId
     });
@@ -804,7 +834,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // 4. Batch reimburse 2 Pribadi items with 1 proof photo, verify ref-counted media retention on partial delete
     const batchRes = await apiPost({
       action: 'markReimbursedBatch',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       ids: ['EXP-T3-PRIB-1', 'EXP-T3-PRIB-2'],
       tgl_reimburs: '2026-12-23',
@@ -820,7 +850,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // Delete first expense -> shared proof file must STILL exist (EXP-T3-PRIB-2 references it)
     const del1 = await apiPost({
       action: 'deleteExpense',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       id: 'EXP-T3-PRIB-1'
     });
@@ -831,7 +861,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // Delete second expense -> shared proof file should now be garbage collected
     const del2 = await apiPost({
       action: 'deleteExpense',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       id: 'EXP-T3-PRIB-2'
     });
@@ -850,7 +880,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const delRab = await apiPost({
       action: 'deleteBudget',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       bidang: 'Produksi'
@@ -868,7 +898,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const adminAudit = await apiPost({
       action: 'getAuditLogs',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       limit: 50
@@ -888,9 +918,11 @@ describe('FinStage v10 Worker Integration Tests', () => {
     const healthJson = (await healthRes.json()) as Record<string, unknown>;
     expect(healthJson.version).toBe('v10');
 
+    await ensureTestPic();
+
     const adminLogin = await apiPost({
       action: 'login',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       pin: '0123'
     });
     const adminToken = adminLogin.json.token as string;
@@ -904,7 +936,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const evRes = await apiPost({
       action: 'createEvent',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       nama_event: 'Kebutuhan Supervisi Test Event',
       tanggal_event: '2026-12-30'
@@ -914,7 +946,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     await apiPost({
       action: 'addModal',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       tanggal: '2026-12-20',
@@ -923,7 +955,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     });
     await apiPost({
       action: 'addAlokasi',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       tanggal: '2026-12-20',
@@ -934,7 +966,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // Admin adds needs for Produksi & Artis
     const needAdminProd = await apiPost({
       action: 'addNeed',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       bidang: 'Produksi',
@@ -948,7 +980,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const needAdminArtis = await apiPost({
       action: 'addNeed',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       bidang: 'Artis',
@@ -999,7 +1031,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const adminBoot1 = await apiPost({
       action: 'getBootstrap',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId
     });
@@ -1138,7 +1170,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // Event Lock: locked event rejects addNeed, toggleNeed, deleteNeed -> 403
     await apiPost({
       action: 'setEventStatus',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       status: 'selesai'
@@ -1146,7 +1178,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const lockAdd = await apiPost({
       action: 'addNeed',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       bidang: 'Produksi',
@@ -1156,7 +1188,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const lockToggle = await apiPost({
       action: 'toggleNeed',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       id: needProdAdminId
     });
@@ -1164,7 +1196,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const lockDel = await apiPost({
       action: 'deleteNeed',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       id: needProdAdminId
     });
@@ -1172,9 +1204,10 @@ describe('FinStage v10 Worker Integration Tests', () => {
   });
 
   it('enforces PIC bidang isolation on addCategory, handles inactive duplicates, and supports new bidang creation', async () => {
+    await ensureTestPic();
     const adminLogin = await apiPost({
       action: 'login',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       pin: '0123'
     });
     const adminToken = adminLogin.json.token as string;
@@ -1188,7 +1221,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const evRes = await apiPost({
       action: 'createEvent',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       nama_event: 'Category Bidang Test Event',
       tanggal_event: '2026-12-31'
@@ -1198,7 +1231,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // Admin creates brand-new Bidang + Kategori
     const addNewBidangCat = await apiPost({
       action: 'addCategory',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       bidang: 'Dekorasi',
@@ -1212,7 +1245,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // Verify new bidang + kategori appears in getBootstrap
     const bootRes = await apiPost({
       action: 'getBootstrap',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId
     });
@@ -1246,7 +1279,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
     // Admin deactivates category, then duplicate insert reports inactive hint (409)
     await apiPost({
       action: 'toggleCategory',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       id: createdCatId,
       aktif: 'tidak'
@@ -1254,7 +1287,7 @@ describe('FinStage v10 Worker Integration Tests', () => {
 
     const dupInactive = await apiPost({
       action: 'addCategory',
-      email: 'admin@konser.id',
+      email: 'admin@finstage.id',
       token: adminToken,
       event_id: eventId,
       bidang: 'produksi',
@@ -1262,6 +1295,214 @@ describe('FinStage v10 Worker Integration Tests', () => {
     });
     expect(dupInactive.status).toBe(409);
     expect(String(dupInactive.json.error || '').toLowerCase()).toContain('nonaktif');
+  });
+
+  it('protects Super Admin admin@finstage.id, blocks admin self-lockout, and supports toggleUserStatus and deleteUser', async () => {
+    const superLogin = await apiPost({
+      action: 'login',
+      email: 'admin@finstage.id',
+      pin: '0123'
+    });
+    expect(superLogin.status).toBe(200);
+    const superToken = superLogin.json.token as string;
+    expect((superLogin.json.user as Record<string, unknown>).is_super_admin).toBe(true);
+
+    // Create secondary admin and test PIC via saveUser
+    const createAdmin2 = await apiPost({
+      action: 'saveUser',
+      email: 'admin@finstage.id',
+      token: superToken,
+      target_email: 'admin2@finstage.id',
+      nama: 'Admin Kedua',
+      peran: 'admin',
+      bidang: 'Semua',
+      pin: '2222',
+      aktif: 'ya'
+    });
+    expect(createAdmin2.status).toBe(200);
+
+    const createPic = await apiPost({
+      action: 'saveUser',
+      email: 'admin@finstage.id',
+      token: superToken,
+      target_email: 'pic.p0test@finstage.id',
+      nama: 'PIC Uji P0',
+      peran: 'pic',
+      bidang: 'Produksi',
+      pin: '1111',
+      aktif: 'ya'
+    });
+    expect(createPic.status).toBe(200);
+
+    // Verify getUsers lists Super Admin first with is_super_admin flag
+    const usersRes = await apiPost({
+      action: 'getUsers',
+      email: 'admin@finstage.id',
+      token: superToken
+    });
+    expect(usersRes.status).toBe(200);
+    const usersList = usersRes.json.users as Array<Record<string, unknown>>;
+    expect(usersList[0].email).toBe('admin@finstage.id');
+    expect(usersList[0].is_super_admin).toBe(true);
+
+    const admin2Login = await apiPost({
+      action: 'login',
+      email: 'admin2@finstage.id',
+      pin: '2222'
+    });
+    expect(admin2Login.status).toBe(200);
+    const admin2Token = admin2Login.json.token as string;
+    expect((admin2Login.json.user as Record<string, unknown>).is_super_admin).toBe(false);
+
+    // Super Admin cannot be deleted, deactivated, demoted, or modified by secondary admin
+    const delSuperBySelf = await apiPost({
+      action: 'deleteUser',
+      email: 'admin@finstage.id',
+      token: superToken,
+      target_email: 'admin@finstage.id'
+    });
+    expect(delSuperBySelf.status).toBe(403);
+
+    const delSuperByAdmin2 = await apiPost({
+      action: 'deleteUser',
+      email: 'admin2@finstage.id',
+      token: admin2Token,
+      target_email: 'admin@finstage.id'
+    });
+    expect(delSuperByAdmin2.status).toBe(403);
+
+    const deactSuper = await apiPost({
+      action: 'toggleUserStatus',
+      email: 'admin@finstage.id',
+      token: superToken,
+      target_email: 'admin@finstage.id',
+      aktif: 'tidak'
+    });
+    expect(deactSuper.status).toBe(403);
+
+    const demoteSuper = await apiPost({
+      action: 'saveUser',
+      email: 'admin@finstage.id',
+      token: superToken,
+      target_email: 'admin@finstage.id',
+      nama: 'Admin Utama',
+      peran: 'pic',
+      bidang: 'Produksi',
+      aktif: 'ya'
+    });
+    expect(demoteSuper.status).toBe(403);
+
+    const modifySuperByAdmin2 = await apiPost({
+      action: 'saveUser',
+      email: 'admin2@finstage.id',
+      token: admin2Token,
+      target_email: 'admin@finstage.id',
+      nama: 'Dibajak',
+      peran: 'admin',
+      bidang: 'Semua',
+      aktif: 'ya'
+    });
+    expect(modifySuperByAdmin2.status).toBe(403);
+
+    // Secondary admin cannot deactivate or delete themselves
+    const selfDeact = await apiPost({
+      action: 'toggleUserStatus',
+      email: 'admin2@finstage.id',
+      token: admin2Token,
+      target_email: 'admin2@finstage.id',
+      aktif: 'tidak'
+    });
+    expect(selfDeact.status).toBe(403);
+
+    const selfDelete = await apiPost({
+      action: 'deleteUser',
+      email: 'admin2@finstage.id',
+      token: admin2Token,
+      target_email: 'admin2@finstage.id'
+    });
+    expect(selfDelete.status).toBe(403);
+
+    // toggleUserStatus deactivates PIC, revokes active session, blocks login, and restores when reactivated
+    const picLogin1 = await apiPost({
+      action: 'login',
+      email: 'pic.p0test@finstage.id',
+      pin: '1111'
+    });
+    expect(picLogin1.status).toBe(200);
+    const picToken1 = picLogin1.json.token as string;
+
+    const deactPic = await apiPost({
+      action: 'toggleUserStatus',
+      email: 'admin@finstage.id',
+      token: superToken,
+      target_email: 'pic.p0test@finstage.id',
+      aktif: 'tidak'
+    });
+    expect(deactPic.status).toBe(200);
+
+    const revokedSession = await apiPost({
+      action: 'getBootstrap',
+      email: 'pic.p0test@finstage.id',
+      token: picToken1
+    });
+    expect(revokedSession.status).toBe(401);
+    expect(revokedSession.json.code).toBe('SESSION_EXPIRED');
+
+    const blockedLogin = await apiPost({
+      action: 'login',
+      email: 'pic.p0test@finstage.id',
+      pin: '1111'
+    });
+    expect(blockedLogin.status).toBe(401);
+
+    const reactPic = await apiPost({
+      action: 'toggleUserStatus',
+      email: 'admin@finstage.id',
+      token: superToken,
+      target_email: 'pic.p0test@finstage.id',
+      aktif: 'ya'
+    });
+    expect(reactPic.status).toBe(200);
+
+    const picLogin2 = await apiPost({
+      action: 'login',
+      email: 'pic.p0test@finstage.id',
+      pin: '1111'
+    });
+    expect(picLogin2.status).toBe(200);
+    const picToken2 = picLogin2.json.token as string;
+
+    // deleteUser removes PIC, revokes session, writes audit log, and returns 404 on repeat delete
+    const delPic = await apiPost({
+      action: 'deleteUser',
+      email: 'admin@finstage.id',
+      token: superToken,
+      target_email: 'pic.p0test@finstage.id'
+    });
+    expect(delPic.status).toBe(200);
+
+    const postDeleteCall = await apiPost({
+      action: 'getBootstrap',
+      email: 'pic.p0test@finstage.id',
+      token: picToken2
+    });
+    expect(postDeleteCall.status).toBe(401);
+
+    const deletedRow = await env.DB.prepare(`SELECT email FROM users WHERE email = 'pic.p0test@finstage.id'`).first();
+    expect(deletedRow).toBeNull();
+
+    const auditRow = await env.DB.prepare(
+      `SELECT action, target_id FROM audit_logs WHERE action = 'deleteUser' AND target_id = 'pic.p0test@finstage.id'`
+    ).first<{ action: string; target_id: string }>();
+    expect(auditRow?.action).toBe('deleteUser');
+
+    const delPicAgain = await apiPost({
+      action: 'deleteUser',
+      email: 'admin@finstage.id',
+      token: superToken,
+      target_email: 'pic.p0test@finstage.id'
+    });
+    expect(delPicAgain.status).toBe(404);
   });
 });
 
