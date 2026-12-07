@@ -4,13 +4,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  AVATAR_ASSETS,
   SUPER_ADMIN_EMAIL,
   computeDashboardMetrics,
   formatThousands,
+  isSuperAdminUser,
   parseNominal,
+  readAvatarChoice,
   resolveDefaultApiUrl,
+  resolveUserAvatar,
   rp,
-  sanitizePinDigits
+  sanitizePinDigits,
+  writeAvatarChoice
 } from '../public/js/config.js';
 import { classifyApiError } from '../public/js/api.js';
 import { processSyncBatch } from '../public/js/offline-db.js';
@@ -456,6 +461,76 @@ test('Revisi P1/P2: Super Admin, batas 8 digit PIN, konfirmasi PIC, HUD simetris
     /\.resource-bar\s*\{[\s\S]*?grid-template-columns:\s*repeat\(3/.test(css),
     '.resource-bar di app.css harus menggunakan grid 3 kolom yang simetris'
   );
+});
+
+/* ==================== TEST 8: ASET INTERFACE, SPLASH BANNER, LOGO & AVATAR ==================== */
+test('Aset Interface: Logo, 5 nav icons, banner depan splash, & avatar default cewek + eksklusif Super Admin', () => {
+  const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+  const swText = fs.readFileSync(path.join(PUBLIC_DIR, 'sw.js'), 'utf8');
+
+  const expectedAssets = [
+    'banner-depan.webp',
+    'logo-finstage.webp',
+    'avatar-cewek.webp',
+    'avatar-cowok.webp',
+    'avatar-adminsuper.webp',
+    'nav-beranda.webp',
+    'nav-tambah.webp',
+    'nav-riwayat.webp',
+    'nav-reimburs.webp',
+    'nav-akun.webp'
+  ];
+  for (const file of expectedAssets) {
+    const fp = path.join(PUBLIC_DIR, 'assets', file);
+    assert.ok(fs.existsSync(fp) && fs.statSync(fp).size > 500, `Aset ${file} hilang atau kosong`);
+    assert.ok(swText.includes(`./assets/${file}`), `Aset ${file} belum masuk APP_SHELL di sw.js`);
+  }
+
+  assert.ok(html.includes('id="splashOverlay"') && html.includes('./assets/banner-depan.webp'), 'Splash banner depan tidak ditemukan di index.html');
+  assert.ok(html.includes('id="hudLogoImg"') && html.includes('id="loginLogoImg"') && html.includes('./assets/logo-finstage.webp'), 'Logo FinStage tidak ditemukan di HUD/Login');
+  assert.ok(html.includes('id="heroAvatarImg"') && html.includes('id="accAvatarImg"'), 'Element avatar Hero/Akun tidak ditemukan');
+  assert.ok(html.includes('id="btnPickAvatarCewek"') && html.includes('id="btnPickAvatarCowok"'), 'Pilihan avatar cowok/cewek tidak ditemukan di Tab Akun');
+
+  for (const tab of ['beranda', 'tambah', 'riwayat', 'reimburs', 'akun']) {
+    assert.ok(html.includes(`./assets/nav-${tab}.webp`), `Ikon navigasi nav-${tab}.webp tidak terpasang`);
+  }
+
+  // Mock localStorage to verify per-email isolation, default cewek, & Super Admin lock
+  const storeMap = new Map();
+  const prevLS = globalThis.localStorage;
+  try {
+    globalThis.localStorage = {
+      getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
+      setItem: (k, v) => storeMap.set(k, String(v)),
+      removeItem: (k) => storeMap.delete(k)
+    };
+
+    const picA = { email: 'pic.a@finstage.id', peran: 'pic', bidang: 'Produksi', is_super_admin: false };
+    const picB = { email: 'pic.b@finstage.id', peran: 'pic', bidang: 'Acara', is_super_admin: false };
+    const superAdmin = { email: 'admin@finstage.id', peran: 'admin', bidang: 'Semua', is_super_admin: true };
+
+    // Default harus cewek
+    assert.equal(readAvatarChoice(picA.email), 'cewek');
+    assert.equal(resolveUserAvatar(picA).src, AVATAR_ASSETS.cewek);
+
+    // Non-super-admin tidak bisa memilih avatar adminsuper (dipaksa fallback cewek/cowok)
+    writeAvatarChoice(picA.email, 'adminsuper');
+    assert.equal(readAvatarChoice(picA.email), 'cewek');
+
+    // PIC A memilih cowok tidak memengaruhi PIC B (tetap cewek default)
+    writeAvatarChoice(picA.email, 'cowok');
+    assert.equal(resolveUserAvatar(picA).src, AVATAR_ASSETS.cowok);
+    assert.equal(resolveUserAvatar(picB).src, AVATAR_ASSETS.cewek);
+
+    // Super Admin selalu menggunakan avatar-adminsuper eksklusif & terkunci
+    assert.equal(isSuperAdminUser(superAdmin), true);
+    assert.equal(isSuperAdminUser(picA), false);
+    const superAv = resolveUserAvatar(superAdmin);
+    assert.equal(superAv.src, AVATAR_ASSETS.adminsuper);
+    assert.equal(superAv.locked, true);
+  } finally {
+    globalThis.localStorage = prevLS;
+  }
 });
 
 console.log(`\nALL ${passed} TESTS PASSED!`);

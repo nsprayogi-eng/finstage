@@ -98,6 +98,52 @@ export function sanitizePinDigits(raw, maxLen = 8) {
   return String(raw == null ? '' : raw).replace(/\D/g, '').slice(0, maxLen);
 }
 
+export const AVATAR_ASSETS = {
+  cewek: './assets/avatar-cewek.webp',
+  cowok: './assets/avatar-cowok.webp',
+  adminsuper: './assets/avatar-adminsuper.webp'
+};
+
+export function isSuperAdminUser(user) {
+  if (!user) return false;
+  const email = String(user.email || '').trim().toLowerCase();
+  return Boolean(user.is_super_admin || email === SUPER_ADMIN_EMAIL);
+}
+
+export function readAvatarChoice(email) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const key = cleanEmail ? `finstage_avatar_${cleanEmail}` : 'finstage_avatar_default';
+  const stored = readStore(key, '', 'cewek');
+  return stored === 'cowok' ? 'cowok' : 'cewek';
+}
+
+export function writeAvatarChoice(email, choice) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const safeChoice = choice === 'cowok' ? 'cowok' : 'cewek';
+  const key = cleanEmail ? `finstage_avatar_${cleanEmail}` : 'finstage_avatar_default';
+  writeStore(key, safeChoice);
+  return safeChoice;
+}
+
+export function resolveUserAvatar(user, fallbackEmail = '') {
+  if (isSuperAdminUser(user)) {
+    return {
+      key: 'adminsuper',
+      src: AVATAR_ASSETS.adminsuper,
+      label: 'Super Admin Eksklusif',
+      locked: true
+    };
+  }
+  const email = (user && user.email) || fallbackEmail || '';
+  const choice = readAvatarChoice(email);
+  return {
+    key: choice,
+    src: choice === 'cowok' ? AVATAR_ASSETS.cowok : AVATAR_ASSETS.cewek,
+    label: choice === 'cowok' ? 'Avatar Cowok' : 'Avatar Cewek (Default)',
+    locked: false
+  };
+}
+
 export function computeDashboardMetrics(d) {
   if (!d) {
     return {

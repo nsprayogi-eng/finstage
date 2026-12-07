@@ -12,13 +12,26 @@
 </head>
 <body>
 
+  <div id="splashOverlay" class="splash-overlay" role="dialog" aria-modal="true" aria-label="Pembuka FinStage">
+    <div class="splash-frame">
+      <img id="splashBannerImg" class="splash-banner-img" src="./assets/banner-depan.webp" alt="FinStage — Mulai Petualangan Eventmu!" />
+      <div class="splash-footer">
+        <div class="splash-progress-track"><div class="splash-progress-fill" id="splashProgressFill"></div></div>
+        <button type="button" class="btn btn-sm splash-skip-btn" id="btnSkipSplash">Masuk Aplikasi →</button>
+      </div>
+    </div>
+  </div>
+
   <div id="gameToast" class="toast-game hidden">QUEST COMPLETE! +25 XP</div>
 
   <header class="hud hidden" id="topbar">
     <div class="hud-top">
       <div class="hud-brand">
-        <div class="brand-title">FinStage <span class="ver-badge">v10</span></div>
-        <div class="brand-sub">Powered by Baam Entertainment</div>
+        <img id="hudLogoImg" class="hud-logo-img" src="./assets/logo-finstage.webp" alt="Logo FinStage" width="34" height="34" />
+        <div class="hud-brand-text">
+          <div class="brand-title">FinStage <span class="ver-badge">v10</span></div>
+          <div class="brand-sub">Powered by Baam Entertainment</div>
+        </div>
       </div>
       <div class="hud-actions">
         <button type="button" class="hud-btn dark hud-btn-icon" id="btnRefresh" title="Muat Ulang Data" aria-label="Muat Ulang Data">↻</button>
@@ -59,7 +72,8 @@
 
     <!-- HALAMAN 1: LOGIN -->
     <section id="viewLogin" class="card" style="margin-top: 24px;">
-      <div style="text-align: center; margin-bottom: 10px;">
+      <div style="text-align: center; margin-bottom: 12px;">
+        <img id="loginLogoImg" class="login-logo-img" src="./assets/logo-finstage.webp" alt="Logo FinStage" width="76" height="76" />
         <div class="brand-title" style="font-size: 28px; color: #6e3f1d; text-shadow: 0 2px 0 #fde047;">FinStage <span class="ver-badge">v10</span></div>
         <div class="brand-sub" style="color: #6b4c35;">Powered by Baam Entertainment</div>
       </div>
@@ -114,11 +128,9 @@
       <div class="card navy hero-card" style="padding: 12px 14px;">
         <div class="hero-head">
           <div class="hero-identity">
-            <svg viewBox="0 0 48 48" style="width:44px; height:44px; flex-shrink:0;">
-              <circle cx="24" cy="24" r="22" fill="#facc15" stroke="#2c180b" stroke-width="3"/>
-              <path d="M14 22l10-10 10 10v12H14V22z" fill="#4f46e5" stroke="#2c180b" stroke-width="2.5"/>
-              <circle cx="24" cy="24" r="5" fill="#fde047" stroke="#2c180b" stroke-width="2"/>
-            </svg>
+            <div class="hero-avatar-frame">
+              <img id="heroAvatarImg" class="hero-avatar-img" src="./assets/avatar-cewek.webp" alt="Avatar Hero" width="46" height="46" />
+            </div>
             <div class="hero-text">
               <div style="font-weight: 900; font-size: 15px;" id="heroName">FinStage</div>
               <div class="muted" style="font-size: 11px;" id="heroSub">Powered by Baam Entertainment</div>
@@ -499,13 +511,20 @@
     <!-- TAB 5: AKUN -->
     <section id="tabAkun" class="hidden">
       <div class="card navy">
-        <div class="row-between" style="align-items: center;">
+        <div class="row-between" style="align-items: center; margin-bottom: 8px;">
           <h2 style="margin: 0;">Profil Hero</h2>
           <span class="pill pill-kas" id="accRoleBadge">PIC</span>
         </div>
-        <p style="margin: 4px 0;"><strong id="accNama">-</strong></p>
-        <p class="muted" id="accEmail" style="margin: 0 0 4px;">-</p>
-        <p class="muted" id="accInfo" style="margin: 0;">-</p>
+        <div class="acc-hero-row">
+          <div class="hero-avatar-frame hero-avatar-lg">
+            <img id="accAvatarImg" class="hero-avatar-img" src="./assets/avatar-cewek.webp" alt="Avatar Profil" width="60" height="60" />
+          </div>
+          <div class="acc-hero-meta">
+            <p style="margin: 0 0 2px;"><strong id="accNama">-</strong></p>
+            <p class="muted" id="accEmail" style="margin: 0 0 2px;">-</p>
+            <p class="muted" id="accInfo" style="margin: 0;">-</p>
+          </div>
+        </div>
       </div>
 
       <div class="acc-list" id="accSettingsList">
@@ -633,12 +652,30 @@
         <div class="card acc-item" id="cardThemeSettings">
           <button type="button" class="acc-header" id="btnAccTheme" data-acc-target="accBodyTheme" aria-expanded="false" aria-controls="accBodyTheme">
             <span>
-              <span class="acc-title">Tampilan Latar Aplikasi</span>
-              <span class="acc-sub" id="accSubTheme">Mode Malam / Siang</span>
+              <span class="acc-title">Avatar Hero &amp; Tampilan Latar</span>
+              <span class="acc-sub" id="accSubTheme">Avatar Cewek • Mode Malam</span>
             </span>
             <span class="acc-chevron" aria-hidden="true">▾</span>
           </button>
           <div class="acc-body hidden" id="accBodyTheme">
+            <div id="wrapAvatarPicker" style="margin-bottom: 12px;">
+              <label style="margin-top: 0;">Pilih Avatar Hero</label>
+              <div id="superAdminAvatarNote" class="alert alert-info hidden" style="margin-top: 6px; margin-bottom: 0;">
+                Avatar eksklusif <strong>Super Admin FinStage</strong> aktif otomatis dan khusus hanya untuk akun Super Admin.
+              </div>
+              <div id="avatarChoiceGrid" class="grid-2" style="margin-top: 6px;">
+                <button type="button" class="avatar-choice-card active" id="btnPickAvatarCewek" data-avatar="cewek" aria-pressed="true">
+                  <img src="./assets/avatar-cewek.webp" alt="Avatar Cewek" width="56" height="56" />
+                  <span class="avatar-choice-label">Cewek</span>
+                  <span class="avatar-choice-badge">Default</span>
+                </button>
+                <button type="button" class="avatar-choice-card" id="btnPickAvatarCowok" data-avatar="cowok" aria-pressed="false">
+                  <img src="./assets/avatar-cowok.webp" alt="Avatar Cowok" width="56" height="56" />
+                  <span class="avatar-choice-label">Cowok</span>
+                  <span class="avatar-choice-badge">Pilihan</span>
+                </button>
+              </div>
+            </div>
             <p class="muted" style="margin: 0 0 8px;">Sesuaikan tema warna aplikasi agar nyaman di dalam venue maupun di luar ruangan.</p>
             <button type="button" class="btn btn-secondary" id="btnToggleTheme" style="margin-top:0;">Ganti Latar Siang / Malam</button>
           </div>
@@ -720,24 +757,24 @@
 
   <nav class="bottom-nav hidden" id="bottomNav">
     <button type="button" class="nav-btn active" data-tab="beranda">
-      <svg viewBox="0 0 24 24"><path d="M3 11L12 3l9 8v10h-6v-6H9v6H3z" fill="#fbbf24" stroke="#2c180b" stroke-width="2"/></svg>
+      <img src="./assets/nav-beranda.webp" alt="" class="nav-icon-img" width="26" height="26" />
       <span>Beranda</span>
     </button>
     <button type="button" class="nav-btn" data-tab="tambah">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#4ade80" stroke="#14532d" stroke-width="2"/><path d="M12 7v10M7 12h10" stroke="#14532d" stroke-width="2.5"/></svg>
+      <img src="./assets/nav-tambah.webp" alt="" class="nav-icon-img" width="26" height="26" />
       <span>Tambah</span>
     </button>
     <button type="button" class="nav-btn" data-tab="riwayat">
-      <svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2" fill="#f6e7c8" stroke="#2c180b" stroke-width="2"/><path d="M8 8h8M8 12h8M8 16h5" stroke="#6e3f1d" stroke-width="2"/></svg>
+      <img src="./assets/nav-riwayat.webp" alt="" class="nav-icon-img" width="26" height="26" />
       <span>Riwayat</span>
     </button>
     <button type="button" class="nav-btn" data-tab="reimburs">
-      <svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="12" rx="2" fill="#c084fc" stroke="#2c180b" stroke-width="2"/><path d="M3 12h18" stroke="#2c180b" stroke-width="2"/><circle cx="12" cy="12" r="2" fill="#fde047"/></svg>
+      <img src="./assets/nav-reimburs.webp" alt="" class="nav-icon-img" width="26" height="26" />
       <span>Reimburs</span>
       <span id="navReimbBadge" class="nav-badge hidden">0</span>
     </button>
     <button type="button" class="nav-btn" data-tab="akun">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="#38bdf8" stroke="#0f172a" stroke-width="2"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" fill="#38bdf8" stroke="#0f172a" stroke-width="2"/></svg>
+      <img src="./assets/nav-akun.webp" alt="" class="nav-icon-img" width="26" height="26" />
       <span>Akun</span>
     </button>
   </nav>

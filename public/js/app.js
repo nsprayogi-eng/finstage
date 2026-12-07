@@ -7,9 +7,11 @@ import {
   parseNominal,
   readStore,
   removeStore,
+  resolveUserAvatar,
   rp,
   sanitizePinDigits,
   todayStr,
+  writeAvatarChoice,
   writeStore
 } from './config.js';
 import { resetEventState, state } from './state.js';
@@ -49,6 +51,36 @@ let confirmResolver = null;
 let cachedUsers = [];
 let editingUserEmail = '';
 let toastTimer = null;
+let splashDismissed = false;
+let splashTimer = null;
+
+function dismissSplashBanner() {
+  if (splashDismissed) return;
+  splashDismissed = true;
+  if (splashTimer) {
+    clearTimeout(splashTimer);
+    splashTimer = null;
+  }
+  const el = $('splashOverlay');
+  if (!el) return;
+  el.classList.add('fade-out');
+  setTimeout(() => {
+    el.classList.add('hidden');
+  }, 340);
+}
+
+const splashEl = $('splashOverlay');
+if (splashEl) {
+  splashTimer = setTimeout(dismissSplashBanner, 2400);
+  $('btnSkipSplash').addEventListener('click', (e) => {
+    e.stopPropagation();
+    dismissSplashBanner();
+  });
+  splashEl.addEventListener('click', (e) => {
+    if (e.target === splashEl) dismissSplashBanner();
+  });
+  $('splashBannerImg').addEventListener('error', dismissSplashBanner);
+}
 
 /* ==================== INISIALISASI TEMA, SUARA & SW ==================== */
 const savedTheme = readStore('finstage_theme', 'konser_theme', '');
@@ -2898,10 +2930,42 @@ $('accSettingsList').querySelectorAll('.acc-header').forEach((hdr) => {
   });
 });
 
+function applyUserAvatarUI() {
+  const info = resolveUserAvatar(state.user, state.email);
+  const heroImg = $('heroAvatarImg');
+  const accImg = $('accAvatarImg');
+  if (heroImg) {
+    heroImg.src = info.src;
+    heroImg.alt = info.label;
+  }
+  if (accImg) {
+    accImg.src = info.src;
+    accImg.alt = info.label;
+  }
+
+  $('superAdminAvatarNote').classList.toggle('hidden', !info.locked);
+  $('avatarChoiceGrid').classList.toggle('hidden', info.locked);
+
+  if (!info.locked) {
+    const isCowok = info.key === 'cowok';
+    $('btnPickAvatarCewek').classList.toggle('active', !isCowok);
+    $('btnPickAvatarCewek').setAttribute('aria-pressed', !isCowok ? 'true' : 'false');
+    $('btnPickAvatarCowok').classList.toggle('active', isCowok);
+    $('btnPickAvatarCowok').setAttribute('aria-pressed', isCowok ? 'true' : 'false');
+  }
+  return info;
+}
+
 function updateAccountSummaries() {
+  const avatarInfo = applyUserAvatarUI();
   const currTheme = document.documentElement.getAttribute('data-theme');
-  $('accSubTheme').textContent =
-    currTheme === 'light' ? 'Aktif: Latar Siang (Terang)' : 'Aktif: Latar Malam (Gelap)';
+  const themeShort = currTheme === 'light' ? 'Latar Siang' : 'Latar Malam';
+  const avatarShort = avatarInfo.locked
+    ? 'Avatar Super Admin'
+    : avatarInfo.key === 'cowok'
+      ? 'Avatar Cowok'
+      : 'Avatar Cewek';
+  $('accSubTheme').textContent = `${avatarShort} • ${themeShort}`;
 
   if (state.user && state.user.bank_nama && state.user.bank_rekening) {
     $('accSubBank').textContent = `${state.user.bank_nama} • ${state.user.bank_rekening}`;
@@ -2920,6 +2984,25 @@ function updateAccountSummaries() {
         ? 'ADMIN'
         : `PIC ${state.user.bidang || ''}`;
   }
+}
+
+['btnPickAvatarCewek', 'btnPickAvatarCowok'].forEach((btnId) => {
+  $(btnId).addEventListener('click', () => {
+    const info = resolveUserAvatar(state.user, state.email);
+    if (info.locked) return;
+    const choice = $(btnId).dataset.avatar === 'cowok' ? 'cowok' : 'cewek';
+    const targetEmail = (state.user && state.user.email) || state.email || '';
+    writeAvatarChoice(targetEmail, choice);
+    updateAccountSummaries();
+    showGameSfxAndToastAvatar(choice);
+  });
+});
+
+function showGameSfxAndToastAvatar(choice) {
+  showGameToast(
+    choice === 'cowok' ? 'AVATAR COWOK DIPILIH!' : 'AVATAR CEWEK DIPILIH!',
+    'coin'
+  );
 }
 
 $('btnToggleTheme').addEventListener('click', () => {

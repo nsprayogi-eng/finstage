@@ -1266,6 +1266,223 @@ a.link {
   border-color: #cbd5e1;
 }
 
+/* ==================== REVISI ASET INTERFACE (SPLASH, LOGO, AVATAR, NAV ICON) ==================== */
+.splash-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: radial-gradient(circle at top, #1b2f58 0%, #0d1629 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  opacity: 1;
+  transition: opacity 0.35s ease;
+}
+
+.splash-overlay.fade-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.splash-frame {
+  position: relative;
+  width: 100%;
+  max-width: 420px;
+  max-height: 90vh;
+  border-radius: 22px;
+  border: 3px solid var(--gold);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+  background: #101b33;
+  display: flex;
+  flex-direction: column;
+}
+
+.splash-banner-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: calc(90vh - 64px);
+  object-fit: cover;
+  object-position: center;
+}
+
+.splash-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: rgba(15, 23, 42, 0.94);
+  border-top: 2px solid #334155;
+}
+
+.splash-progress-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: #1e293b;
+  overflow: hidden;
+  border: 1px solid #475569;
+}
+
+.splash-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #fde047 0%, #22c55e 100%);
+  animation: splashLoad 2.4s linear forwards;
+}
+
+@keyframes splashLoad {
+  from { width: 0%; }
+  to { width: 100%; }
+}
+
+.splash-skip-btn {
+  flex-shrink: 0;
+  margin-top: 0;
+}
+
+.hud-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hud-brand-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.hud-logo-img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
+}
+
+.login-logo-img {
+  display: block;
+  margin: 0 auto 6px;
+  width: 76px;
+  height: 76px;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.28));
+}
+
+.hero-avatar-frame {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 2.5px solid var(--gold);
+  background: radial-gradient(circle at 30% 30%, #3b5998 0%, #101a30 100%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hero-avatar-frame.hero-avatar-lg {
+  width: 62px;
+  height: 62px;
+  border-width: 3px;
+}
+
+.hero-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+}
+
+.acc-hero-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.acc-hero-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.avatar-choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 8px;
+  border-radius: 12px;
+  border: 2.5px solid #8c6239;
+  background: var(--parchment-2);
+  color: var(--text-ink);
+  cursor: pointer;
+  font-family: inherit;
+  transition: transform 0.1s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.avatar-choice-card img {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  object-position: top center;
+  border-radius: 50%;
+  background: #172542;
+  border: 2px solid var(--wood-border);
+}
+
+.avatar-choice-card.active {
+  border-color: var(--gold-dark);
+  background: #fef3c7;
+  box-shadow: 0 0 0 2px var(--gold), 0 3px 0 var(--gold-dark);
+}
+
+.avatar-choice-label {
+  font-size: 13px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.avatar-choice-badge {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--muted-ink);
+}
+
+.nav-icon-img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  display: block;
+  transition: transform 0.15s ease;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+
+.nav-btn.active .nav-icon-img {
+  transform: scale(1.1);
+}
+
+:root[data-theme="light"] .hero-avatar-frame {
+  background: radial-gradient(circle at 30% 30%, #e2e8f0 0%, #cbd5e1 100%);
+  border-color: #1e3a8a;
+}
+
+:root[data-theme="light"] .avatar-choice-card {
+  background: #f8fafc;
+  border-color: #64748b;
+}
+
+:root[data-theme="light"] .avatar-choice-card.active {
+  background: #fef9c3;
+  border-color: #ca8a04;
+}
+
 /* ==================== PRINT / LPJ PDF ==================== */
 #printArea {
   display: none;
@@ -1281,7 +1498,8 @@ a.link {
   main.container,
   nav.bottom-nav,
   .modal-backdrop,
-  .toast-game {
+  .toast-game,
+  .splash-overlay {
     display: none !important;
   }
   #printArea {
