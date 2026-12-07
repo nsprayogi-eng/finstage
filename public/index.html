@@ -367,11 +367,13 @@
           </div>
           <label for="needNamaItem">Nama Item</label>
           <input type="text" id="needNamaItem" placeholder="Contoh: Kabel XLR 10m / Baterai AA 2 pack" />
+          <label for="needJumlah">Jumlah Item</label>
+          <input type="number" id="needJumlah" min="1" step="1" value="1" inputmode="numeric" />
           <label for="needEstimasi">Estimasi Biaya (Rp, opsional)</label>
           <input type="text" id="needEstimasi" inputmode="numeric" autocomplete="off" placeholder="Opsional — mis: 150.000" />
           <div class="nominal-preview" id="needEstimasiPreview">Terbaca: Rp 0</div>
           <label for="needCatatan">Catatan (opsional)</label>
-          <input type="text" id="needCatatan" placeholder="Opsional — spesifikasi, jumlah, atau vendor target" />
+          <input type="text" id="needCatatan" placeholder="Opsional — spesifikasi atau vendor target" />
           <button type="button" class="btn btn-success" id="btnTambahNeed">Simpan Item Kebutuhan</button>
         </div>
 
@@ -379,20 +381,36 @@
           <h3>Daftar Kebutuhan PIC</h3>
           <div id="needListMsg"></div>
           <div class="need-filter-bar" id="needFilterBar">
-            <div class="need-filter-item">
-              <span class="need-filter-sym" aria-hidden="true">⛃</span>
-              <select id="filterNeedStatus" class="select-text-only" aria-label="Filter status kebutuhan">
-                <option value="semua">Semua Status</option>
-                <option value="LISTED">LISTED</option>
-                <option value="COMPLETE">COMPLETE</option>
-              </select>
+            <div class="need-filter-controls">
+              <div class="need-filter-item">
+                <span class="need-filter-sym" aria-hidden="true">⛃</span>
+                <select id="filterNeedStatus" class="select-text-only" aria-label="Filter status kebutuhan">
+                  <option value="semua">Semua Status</option>
+                  <option value="LISTED">Listed</option>
+                  <option value="COMPLETE">Complete</option>
+                </select>
+              </div>
+              <div class="need-filter-item">
+                <span class="need-filter-sym" aria-hidden="true">📂</span>
+                <select id="filterNeedKategori" class="select-text-only" aria-label="Filter kategori kebutuhan">
+                  <option value="semua">Semua Kategori</option>
+                </select>
+              </div>
+              <div class="need-filter-item" id="wrapFilterNeedBidang">
+                <span class="need-filter-sym" aria-hidden="true">🏷️</span>
+                <select id="filterNeedBidang" class="select-text-only" aria-label="Filter bidang kebutuhan">
+                  <option value="semua">Semua Bidang</option>
+                </select>
+              </div>
             </div>
-            <div class="need-filter-item" id="wrapFilterNeedBidang">
-              <span class="need-filter-sym" aria-hidden="true">🏷️</span>
-              <select id="filterNeedBidang" class="select-text-only" aria-label="Filter bidang kebutuhan">
-                <option value="semua">Semua Bidang</option>
-              </select>
-            </div>
+            <button type="button" class="btn btn-secondary btn-sm need-export-btn" id="btnExportNeedsCsv" title="Ekspor daftar kebutuhan (CSV)" aria-label="Ekspor daftar kebutuhan ke CSV">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 6 2 18 2 18 9"></polyline>
+                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+                <rect x="6" y="14" width="12" height="8"></rect>
+              </svg>
+              <span>Export</span>
+            </button>
           </div>
           <div id="listNeeds" class="muted">Belum ada item kebutuhan.</div>
         </div>
@@ -734,6 +752,36 @@
       <div class="grid-2" style="margin-top: 8px;">
         <button type="button" class="btn btn-secondary" id="btnBatalEdit">Batal</button>
         <button type="button" class="btn btn-success" id="btnSimpanEdit">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL EDIT KEBUTUHAN PIC -->
+  <div id="modalEditNeed" class="modal-backdrop hidden">
+    <div class="card modal-box">
+      <h3>Edit Kebutuhan PIC</h3>
+      <div id="editNeedMsg"></div>
+      <input type="hidden" id="editNeedId" />
+      <label for="editNeedBidang">Bidang</label><select id="editNeedBidang"></select>
+      <label for="editNeedKategori">Kategori</label><select id="editNeedKategori"></select>
+      <label for="editNeedNamaItem">Nama Item</label>
+      <input type="text" id="editNeedNamaItem" placeholder="Nama kebutuhan item" />
+      <div class="grid-2">
+        <div>
+          <label for="editNeedJumlah">Jumlah Item</label>
+          <input type="number" id="editNeedJumlah" min="1" step="1" value="1" inputmode="numeric" />
+        </div>
+        <div>
+          <label for="editNeedEstimasi">Estimasi Biaya (Rp, opsional)</label>
+          <input type="text" id="editNeedEstimasi" inputmode="numeric" autocomplete="off" placeholder="0" />
+          <div class="nominal-preview" id="editNeedEstimasiPreview">Terbaca: Rp 0</div>
+        </div>
+      </div>
+      <label for="editNeedCatatan">Catatan (opsional)</label>
+      <input type="text" id="editNeedCatatan" placeholder="Opsional — spesifikasi atau vendor target" />
+      <div class="grid-2" style="margin-top: 8px;">
+        <button type="button" class="btn btn-secondary" id="btnBatalEditNeed">Batal</button>
+        <button type="button" class="btn btn-success" id="btnSimpanEditNeed">Simpan</button>
       </div>
     </div>
   </div>

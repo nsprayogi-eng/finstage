@@ -27,6 +27,7 @@ export const state = {
   needs: [],
   berandaSubtab: 'peti-kas',
   needFilterStatus: 'semua',
+  needFilterKategori: 'semua',
   needFilterBidang: 'semua',
   activeNeedId: '',
   activeNeedName: ''
@@ -46,6 +47,7 @@ export function resetEventState() {
   state.needs = [];
   state.berandaSubtab = 'peti-kas';
   state.needFilterStatus = 'semua';
+  state.needFilterKategori = 'semua';
   state.needFilterBidang = 'semua';
   state.activeNeedId = '';
   state.activeNeedName = '';

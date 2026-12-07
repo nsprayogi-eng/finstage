@@ -19,14 +19,20 @@ function makeJpegDataUrl(sizeBytes = 64): string {
 
 async function apiPost(
   body: Record<string, unknown>,
-  { ip = '198.51.100.10', origin = 'http://localhost:8787', customEnv }: {
+  {
+    ip = '198.51.100.10',
+    origin = 'http://localhost:8787',
+    customEnv,
+    method = 'POST'
+  }: {
     ip?: string;
     origin?: string;
     customEnv?: Env;
+    method?: 'POST' | 'PUT' | 'PATCH';
   } = {}
 ) {
   const req = new Request('http://localhost:8787/api', {
-    method: 'POST',
+    method,
     headers: {
       'Content-Type': 'application/json',
       'CF-Connecting-IP': ip,
@@ -1167,7 +1173,115 @@ describe('FinStage v10 Worker Integration Tests', () => {
     });
     expect(delNeedRes.status).toBe(200);
 
-    // Event Lock: locked event rejects addNeed, toggleNeed, deleteNeed -> 403
+    // jumlah validation & persistence on addNeed + editNeed via PATCH/PUT
+    const badQtyZero = await apiPost({
+      action: 'addNeed',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId,
+      bidang: 'Produksi',
+      nama_item: 'Bad Qty Zero',
+      jumlah: 0
+    });
+    expect(badQtyZero.status).toBe(400);
+
+    const badQtyFloat = await apiPost({
+      action: 'addNeed',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId,
+      bidang: 'Produksi',
+      nama_item: 'Bad Qty Float',
+      jumlah: 1.5
+    });
+    expect(badQtyFloat.status).toBe(400);
+
+    const addQtyNeed = await apiPost({
+      action: 'addNeed',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId,
+      bidang: 'Produksi',
+      kategori: 'Panggung & Rigging',
+      nama_item: 'Mic Wireless Set',
+      jumlah: 3,
+      estimasi_biaya: 600_000,
+      catatan: '3 unit'
+    });
+    expect(addQtyNeed.status).toBe(200);
+    const needQtyId = addQtyNeed.json.id as string;
+    expect((addQtyNeed.json.need as { jumlah: number }).jumlah).toBe(3);
+
+    const editNeedPatch = await apiPost(
+      {
+        action: 'editNeed',
+        email: 'pic.produksi@konser.id',
+        token: picToken,
+        id: needQtyId,
+        bidang: 'Produksi',
+        kategori: 'Sound System & Lighting',
+        nama_item: 'Mic Wireless Pro',
+        jumlah: 5,
+        estimasi_biaya: 750_000,
+        catatan: 'Upgrade 5 unit'
+      },
+      { method: 'PATCH' }
+    );
+    expect(editNeedPatch.status).toBe(200);
+    expect(editNeedPatch.json.ok).toBe(true);
+    expect((editNeedPatch.json.need as { jumlah: number; nama_item: string }).jumlah).toBe(5);
+    expect((editNeedPatch.json.need as { jumlah: number; nama_item: string }).nama_item).toBe(
+      'Mic Wireless Pro'
+    );
+
+    const badEditQtyPut = await apiPost(
+      {
+        action: 'updateNeed',
+        email: 'pic.produksi@konser.id',
+        token: picToken,
+        id: needQtyId,
+        nama_item: 'Mic Wireless Pro',
+        jumlah: 0
+      },
+      { method: 'PUT' }
+    );
+    expect(badEditQtyPut.status).toBe(400);
+
+    const picEditCrossFail = await apiPost(
+      {
+        action: 'editNeed',
+        email: 'pic.produksi@konser.id',
+        token: picToken,
+        id: needArtisId,
+        bidang: 'Artis',
+        nama_item: 'Cross Edit Blocked',
+        jumlah: 2
+      },
+      { method: 'PATCH' }
+    );
+    expect(picEditCrossFail.status).toBe(403);
+
+    const bootAfterEdit = await apiPost({
+      action: 'getBootstrap',
+      email: 'pic.produksi@konser.id',
+      token: picToken,
+      event_id: eventId
+    });
+    expect(bootAfterEdit.status).toBe(200);
+    const bootNeedsAfterEdit = bootAfterEdit.json.needs as Array<{
+      id: string;
+      jumlah: number;
+      nama_item: string;
+      estimasi_biaya: number;
+    }>;
+    const editedItem = bootNeedsAfterEdit.find((n) => n.id === needQtyId);
+    expect(editedItem?.jumlah).toBe(5);
+    expect(editedItem?.nama_item).toBe('Mic Wireless Pro');
+    expect(editedItem?.estimasi_biaya).toBe(750_000);
+    const defaultQtyItem = bootNeedsAfterEdit.find((n) => n.id === needProdAdminId);
+    expect(defaultQtyItem?.jumlah).toBe(1);
+
+    // Event Lock: locked event rejects addNeed, editNeed, toggleNeed, deleteNeed -> 403
     await apiPost({
       action: 'setEventStatus',
       email: 'admin@finstage.id',
@@ -1185,6 +1299,19 @@ describe('FinStage v10 Worker Integration Tests', () => {
       nama_item: 'Blocked Item'
     });
     expect(lockAdd.status).toBe(403);
+
+    const lockEdit = await apiPost(
+      {
+        action: 'editNeed',
+        email: 'admin@finstage.id',
+        token: adminToken,
+        id: needProdAdminId,
+        nama_item: 'Blocked Edit',
+        jumlah: 2
+      },
+      { method: 'PATCH' }
+    );
+    expect(lockEdit.status).toBe(403);
 
     const lockToggle = await apiPost({
       action: 'toggleNeed',

@@ -24,6 +24,7 @@ import { parseReceiptText } from '../public/js/ocr.js';
 import {
   buildCsvContent,
   buildLpjPrintHtml,
+  buildNeedsCsvContent,
   buildXlsxBytes,
   sanitizeSpreadsheetCell
 } from '../public/js/export.js';
@@ -584,6 +585,74 @@ test('Aset Interface: Logo, 5 nav icons, banner depan splash, & avatar default c
     appJs.includes('populateRegisteredPicAllocationDropdown') &&
       appJs.includes("u.peran !== 'pic' || u.aktif === false"),
     'Dropdown alokBidang harus terhubung ke daftar akun PIC aktif yang terdaftar'
+  );
+});
+
+await testAsync('Test 9: Migrasi 0005 jumlah, filter status/kategori, card hierarchy, dan ekspor CSV kebutuhan', async () => {
+  const mig0005Path = path.resolve(__dirname, '../migrations/0005_add_jumlah_kebutuhan.sql');
+  assert.ok(fs.existsSync(mig0005Path), 'migrations/0005_add_jumlah_kebutuhan.sql harus ada');
+  const mig0005Sql = fs.readFileSync(mig0005Path, 'utf8');
+  assert.ok(
+    /ALTER\s+TABLE\s+kebutuhan_pic\s+ADD\s+COLUMN\s+jumlah\s+INTEGER\s+DEFAULT\s+1/i.test(mig0005Sql),
+    'Migrasi 0005 harus menambahkan kolom jumlah INTEGER DEFAULT 1 pada kebutuhan_pic'
+  );
+
+  const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+  assert.ok(
+    html.includes('id="needJumlah"') && html.includes('type="number"'),
+    'Form tambah kebutuhan harus memiliki input number #needJumlah'
+  );
+  assert.ok(
+    html.includes('id="modalEditNeed"') && html.includes('id="editNeedJumlah"'),
+    'Modal edit kebutuhan harus memiliki #modalEditNeed dan #editNeedJumlah'
+  );
+  assert.ok(
+    html.includes('id="filterNeedStatus"') &&
+      html.includes('id="filterNeedKategori"') &&
+      html.includes('id="btnExportNeedsCsv"') &&
+      html.includes('<svg'),
+    'Toolbar daftar kebutuhan harus memiliki filter Status, filter Kategori, dan tombol Export berikon SVG print'
+  );
+
+  const appJs = fs.readFileSync(path.join(PUBLIC_DIR, 'js/app.js'), 'utf8');
+  assert.ok(
+    appJs.includes('populateNeedFilterKategoriDropdown') &&
+      appJs.includes('getFilteredNeeds') &&
+      appJs.includes('Daftar_Kebutuhan_PIC.csv'),
+    'app.js harus menghubungkan filter kategori, filtering kebutuhan, dan unduhan Daftar_Kebutuhan_PIC.csv'
+  );
+
+  const csv = buildNeedsCsvContent([
+    {
+      nama_item: 'Kabel XLR, 10m',
+      kategori: 'Sound System',
+      jumlah: 4,
+      estimasi_biaya: 250000,
+      dibuat_oleh: 'PIC Produksi',
+      status: 'LISTED'
+    },
+    {
+      nama_item: '=SUM(A1:A2)',
+      kategori: '',
+      jumlah: 0,
+      estimasi_biaya: 0,
+      bidang: 'Artis',
+      status: 'COMPLETE'
+    }
+  ]);
+
+  assert.ok(csv.startsWith('\uFEFF'), 'CSV kebutuhan harus diawali BOM UTF-8 untuk Excel');
+  const csvLines = csv.slice(1).split('\r\n');
+  assert.equal(
+    csvLines[0],
+    'Nama Kebutuhan,Kategori,Jumlah,Estimasi Biaya,PIC,Status',
+    'Header CSV Kebutuhan PIC harus sesuai urutan'
+  );
+  assert.equal(csvLines[1], '"Kabel XLR, 10m",Sound System,4,250000,PIC Produksi,LISTED');
+  assert.notEqual(csvLines[2][0], '=', 'Cell CSV formula harus disanitasi');
+  assert.equal(
+    csvLines[2],
+    `${sanitizeSpreadsheetCell('=SUM(A1:A2)')},Umum,1,0,Artis,COMPLETE`
   );
 });
 

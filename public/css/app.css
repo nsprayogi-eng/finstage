@@ -1692,6 +1692,126 @@ a.link {
   background-image: none;
 }
 
+.need-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.need-filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.need-export-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  min-height: 34px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.need-export-btn svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.need-card-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.need-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.need-card-title {
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.need-card-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.need-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.need-qty-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: rgba(56, 189, 248, 0.14);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+:root[data-theme="light"] .need-qty-badge {
+  background: rgba(2, 132, 199, 0.1);
+  color: #0369a1;
+  border-color: rgba(2, 132, 199, 0.25);
+}
+
+.need-card-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-size: 0.82rem;
+  padding-top: 2px;
+}
+
+.need-est-val {
+  font-weight: 700;
+  color: var(--gold, #f59e0b);
+}
+
+:root[data-theme="light"] .need-est-val {
+  color: #b45309;
+}
+
+.need-pic-name {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.need-card-note {
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
 /* ==================== PRINT / LPJ PDF ==================== */
 #printArea {
   display: none;

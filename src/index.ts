@@ -16,6 +16,7 @@ import {
   handleDeleteNeed,
   handleDeleteUser,
   handleEditExpense,
+  handleEditNeed,
   handleGetAuditLogs,
   handleGetBootstrap,
   handleGetEvents,
@@ -61,7 +62,7 @@ function isOriginAllowed(origin: string | null, requestUrl: URL, env: Env): bool
 
 function buildCorsHeaders(origin: string | null): Record<string, string> {
   const headers: Record<string, string> = {
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin'
@@ -162,9 +163,9 @@ export default {
       );
     }
 
-    // Endpoint POST API (mendukung /, /api, /api/v1 untuk kompatibilitas v8/v9/v10)
+    // Endpoint POST/PUT/PATCH API (mendukung /, /api, /api/v1 untuk kompatibilitas v8/v9/v10)
     const isApiPostPath =
-      request.method === 'POST' &&
+      (request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH') &&
       (url.pathname === '/' || url.pathname === '/api' || url.pathname === '/api/v1');
 
     if (isApiPostPath) {
@@ -316,6 +317,11 @@ export default {
           }
           case 'addNeed': {
             const out = await handleAddNeed(env.DB, user, req);
+            return jsonResponse(out.body, out.status, corsHeaders);
+          }
+          case 'editNeed':
+          case 'updateNeed': {
+            const out = await handleEditNeed(env.DB, user, req);
             return jsonResponse(out.body, out.status, corsHeaders);
           }
           case 'toggleNeed': {

@@ -551,6 +551,32 @@ export function buildLpjPrintHtml({
   `;
 }
 
+export function buildNeedsCsvContent(rows = []) {
+  const escapeCell = (val) => {
+    const safe = sanitizeSpreadsheetCell(val);
+    return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  };
+  const headers = ['Nama Kebutuhan', 'Kategori', 'Jumlah', 'Estimasi Biaya', 'PIC', 'Status'];
+  const lines = [headers.map(escapeCell).join(',')];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const rawJumlah = Number(row?.jumlah);
+    const jumlah = Number.isFinite(rawJumlah) && rawJumlah >= 1 ? Math.floor(rawJumlah) : 1;
+    const est = Number(row?.estimasi_biaya || 0);
+    const estimasi = Number.isFinite(est) && est >= 0 ? Math.round(est) : 0;
+    const status = String(row?.status || '').toUpperCase() === 'COMPLETE' ? 'COMPLETE' : 'LISTED';
+    const cells = [
+      row?.nama_item ?? '',
+      row?.kategori || 'Umum',
+      jumlah,
+      estimasi,
+      row?.dibuat_oleh || row?.bidang || '-',
+      status
+    ];
+    lines.push(cells.map(escapeCell).join(','));
+  }
+  return `\uFEFF${lines.join('\r\n')}`;
+}
+
 export function triggerBlobDownload(blob, filename) {
   const blobUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
