@@ -16,14 +16,14 @@
 
   <header class="hud hidden" id="topbar">
     <div class="hud-top">
-      <div>
+      <div class="hud-brand">
         <div class="brand-title">FinStage <span class="ver-badge">v10</span></div>
         <div class="brand-sub">Powered by Baam Entertainment</div>
       </div>
-      <div style="display:flex; gap:5px; align-items:center;">
-        <button type="button" class="hud-btn dark" id="btnRefresh" title="Muat Ulang Data">↻</button>
-        <button type="button" class="hud-btn dark" id="btnSound" title="Suara Efek Game">🔊</button>
-        <button type="button" class="hud-btn" id="btnSwitchEvent">Event</button>
+      <div class="hud-actions">
+        <button type="button" class="hud-btn dark hud-btn-icon" id="btnRefresh" title="Muat Ulang Data" aria-label="Muat Ulang Data">↻</button>
+        <button type="button" class="hud-btn dark hud-btn-icon" id="btnSound" title="Suara Efek Game" aria-label="Suara Efek Game">🔊</button>
+        <button type="button" class="hud-btn hud-btn-event" id="btnSwitchEvent" title="Ganti Event">Event</button>
       </div>
     </div>
     <div class="resource-bar" id="hudResourceBar">
@@ -46,7 +46,7 @@
     <div id="offlineBanner" class="alert alert-warn hidden">
       <div class="row-between" style="align-items: center; flex-wrap: wrap;">
         <span id="offlineText">0 transaksi menunggu sinkronisasi.</span>
-        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <div class="offline-actions">
           <button type="button" class="btn btn-sm" id="btnSyncOffline" style="margin:0;">Sinkronkan</button>
           <button type="button" class="btn btn-secondary btn-sm" id="btnOpenOfflineQueue" style="margin:0;">Kelola</button>
         </div>
@@ -66,10 +66,10 @@
       <div id="loginMsg"></div>
       <form id="formLogin">
         <label for="loginEmail">Email</label>
-        <input type="email" id="loginEmail" placeholder="nama@konser.id" autocomplete="email" required />
+        <input type="email" id="loginEmail" placeholder="nama@finstage.id" autocomplete="email" required />
         <label for="loginPin">PIN</label>
         <div class="input-pass-wrap">
-          <input type="password" id="loginPin" inputmode="numeric" placeholder="Masukkan PIN" autocomplete="current-password" required />
+          <input type="password" id="loginPin" inputmode="numeric" maxlength="8" placeholder="Masukkan PIN (4–8 digit)" autocomplete="current-password" required />
           <button type="button" class="btn-eye" data-toggle-pin="loginPin" aria-label="Tampilkan atau sembunyikan PIN">👁️</button>
         </div>
         <div id="apiConfigWrap" class="hidden">
@@ -111,15 +111,15 @@
 
     <!-- TAB 1: BERANDA -->
     <section id="tabBeranda" class="hidden">
-      <div class="card navy" style="padding: 12px 14px;">
-        <div class="row-between" style="align-items: center;">
-          <div style="display:flex; gap:10px; align-items:center;">
+      <div class="card navy hero-card" style="padding: 12px 14px;">
+        <div class="hero-head">
+          <div class="hero-identity">
             <svg viewBox="0 0 48 48" style="width:44px; height:44px; flex-shrink:0;">
               <circle cx="24" cy="24" r="22" fill="#facc15" stroke="#2c180b" stroke-width="3"/>
               <path d="M14 22l10-10 10 10v12H14V22z" fill="#4f46e5" stroke="#2c180b" stroke-width="2.5"/>
               <circle cx="24" cy="24" r="5" fill="#fde047" stroke="#2c180b" stroke-width="2"/>
             </svg>
-            <div>
+            <div class="hero-text">
               <div style="font-weight: 900; font-size: 15px;" id="heroName">FinStage</div>
               <div class="muted" style="font-size: 11px;" id="heroSub">Powered by Baam Entertainment</div>
             </div>
@@ -499,79 +499,150 @@
     <!-- TAB 5: AKUN -->
     <section id="tabAkun" class="hidden">
       <div class="card navy">
-        <h2>Profil Hero</h2>
+        <div class="row-between" style="align-items: center;">
+          <h2 style="margin: 0;">Profil Hero</h2>
+          <span class="pill pill-kas" id="accRoleBadge">PIC</span>
+        </div>
         <p style="margin: 4px 0;"><strong id="accNama">-</strong></p>
-        <p class="muted" id="accEmail" style="margin: 0 0 6px;">-</p>
+        <p class="muted" id="accEmail" style="margin: 0 0 4px;">-</p>
         <p class="muted" id="accInfo" style="margin: 0;">-</p>
-        <button type="button" class="btn btn-secondary" id="btnToggleTheme">Ganti Latar Siang / Malam</button>
-      </div>
-      <div class="card" id="cardBankProfile">
-        <h3>Rekening Penerima Reimburs</h3>
-        <p class="muted" style="margin: 0 0 8px;">Data rekening ini ditampilkan ke Bendahara / Admin saat memproses penggantian Dana Pribadi Anda.</p>
-        <div id="bankMsg"></div>
-        <label for="inpBankNama">Nama Bank / E-Wallet</label>
-        <input type="text" id="inpBankNama" placeholder="Mis: BCA / Mandiri / BRI / GoPay" />
-        <label for="inpBankRekening">Nomor Rekening / No. HP E-Wallet</label>
-        <input type="text" id="inpBankRekening" inputmode="numeric" placeholder="Mis: 1234567890" />
-        <label for="inpBankAtasNama">Atas Nama</label>
-        <input type="text" id="inpBankAtasNama" placeholder="Nama pemilik rekening" />
-        <button type="button" class="btn btn-success" id="btnSimpanBank">Simpan Rekening</button>
       </div>
 
-      <div class="card">
-        <h3>Ganti PIN</h3>
-        <div id="pinMsg"></div>
-        <label for="inpPinBaru">PIN Baru (4–8 digit angka)</label>
-        <div class="input-pass-wrap">
-          <input type="password" id="inpPinBaru" inputmode="numeric" placeholder="Contoh: 4821" />
-          <button type="button" class="btn-eye" data-toggle-pin="inpPinBaru" aria-label="Tampilkan atau sembunyikan PIN baru">👁️</button>
-        </div>
-        <label for="inpPinBaruConfirm">Ulangi PIN Baru</label>
-        <div class="input-pass-wrap">
-          <input type="password" id="inpPinBaruConfirm" inputmode="numeric" placeholder="Ketik ulang PIN baru" />
-          <button type="button" class="btn-eye" data-toggle-pin="inpPinBaruConfirm" aria-label="Tampilkan atau sembunyikan konfirmasi PIN">👁️</button>
-        </div>
-        <button type="button" class="btn" id="btnGantiPin">Simpan PIN Baru</button>
-      </div>
-
-      <div class="card">
-        <h3>Kelola Kategori Event Ini</h3>
-        <div id="katMsg"></div>
-        <div class="grid-2">
-          <div><label for="katBidang">Bidang</label><input type="text" id="katBidang" placeholder="Produksi" /></div>
-          <div><label for="katNama">Nama Kategori</label><input type="text" id="katNama" placeholder="Genset" /></div>
-        </div>
-        <button type="button" class="btn" id="btnTambahKat">Tambah Kategori</button>
-        <div id="listKategori" style="margin-top: 12px;"></div>
-      </div>
-
-      <div class="card hidden" id="cardAdminUsers">
-        <h3>Kelola Pengguna / PIC (Admin)</h3>
-        <div id="userMsg"></div>
-        <label for="usrEmail">Email</label>
-        <input type="email" id="usrEmail" placeholder="pic.baru@konser.id" />
-        <div class="grid-2">
-          <div><label for="usrNama">Nama</label><input type="text" id="usrNama" placeholder="PIC Artis" /></div>
-          <div>
-            <label for="usrPin">PIN (4–8 digit)</label>
-            <div class="input-pass-wrap">
-              <input type="password" id="usrPin" inputmode="numeric" placeholder="Isi untuk baru/reset" />
-              <button type="button" class="btn-eye" data-toggle-pin="usrPin" aria-label="Tampilkan atau sembunyikan PIN pengguna">👁️</button>
+      <div class="acc-list" id="accSettingsList">
+        <div class="card acc-item hidden" id="cardAdminUsers">
+          <button type="button" class="acc-header" id="btnAccUsers" data-acc-target="accBodyUsers" aria-expanded="false" aria-controls="accBodyUsers">
+            <span>
+              <span class="acc-title">Kelola Akun PIC &amp; Pengguna</span>
+              <span class="acc-sub" id="accSubUsers">Buat, edit, nonaktifkan, atau hapus akun</span>
+            </span>
+            <span class="acc-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div class="acc-body hidden" id="accBodyUsers">
+            <div id="userMsg"></div>
+            <div class="user-form-box" id="usrFormBox">
+              <div class="row-between" style="align-items: center; margin-bottom: 6px;">
+                <span class="pill pill-kas" id="usrFormModeBadge">Buat Akun Baru</span>
+                <button type="button" class="btn btn-secondary btn-sm hidden" id="btnBatalEditUser">Batal Edit</button>
+              </div>
+              <div class="grid-2">
+                <div>
+                  <label for="usrPeran">Peran Akun</label>
+                  <select id="usrPeran">
+                    <option value="pic">PIC Bidang</option>
+                    <option value="admin">Admin Kas Induk</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="usrBidang">Bidang PIC</label>
+                  <input type="text" id="usrBidang" list="listBidangDatalist" placeholder="Pilih / ketik bidang" />
+                </div>
+              </div>
+              <div id="wrapUsrBidangChips" class="bidang-chips-box">
+                <span class="muted" style="font-size:11px; display:block; margin-bottom:4px;">Pilih cepat bidang:</span>
+                <div id="usrBidangChips" class="need-chips-wrap"></div>
+              </div>
+              <label for="usrNama">Nama Lengkap / Panggilan PIC</label>
+              <input type="text" id="usrNama" placeholder="Contoh: Budi (PIC Produksi)" />
+              <div class="grid-2">
+                <div>
+                  <label for="usrEmail">Email Login</label>
+                  <input type="email" id="usrEmail" placeholder="pic.produksi@finstage.id" autocomplete="off" />
+                </div>
+                <div>
+                  <label for="usrPin" id="lblUsrPin">PIN (4–8 digit)</label>
+                  <div class="input-pass-wrap">
+                    <input type="password" id="usrPin" inputmode="numeric" maxlength="8" placeholder="Maks. 8 angka" autocomplete="new-password" />
+                    <button type="button" class="btn-eye" data-toggle-pin="usrPin" aria-label="Tampilkan atau sembunyikan PIN pengguna">👁️</button>
+                  </div>
+                </div>
+              </div>
+              <button type="button" class="btn btn-success" id="btnSimpanUser">Buat Akun PIC</button>
             </div>
+            <div class="user-list-head" style="margin-top: 12px;">
+              <label for="searchUsers" style="margin:0;">Daftar Akun Terdaftar</label>
+            </div>
+            <input type="search" id="searchUsers" placeholder="Cari nama, email, atau bidang..." style="margin-top:6px;" />
+            <div id="listUsers" style="margin-top: 10px;"></div>
           </div>
         </div>
-        <div class="grid-2">
-          <div>
-            <label for="usrPeran">Peran</label>
-            <select id="usrPeran">
-              <option value="pic">PIC Bidang</option>
-              <option value="admin">Admin Kas Induk</option>
-            </select>
+
+        <div class="card acc-item" id="cardBankProfile">
+          <button type="button" class="acc-header" id="btnAccBank" data-acc-target="accBodyBank" aria-expanded="false" aria-controls="accBodyBank">
+            <span>
+              <span class="acc-title">Rekening Penerima Reimburs</span>
+              <span class="acc-sub" id="accSubBank">Belum diatur</span>
+            </span>
+            <span class="acc-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div class="acc-body hidden" id="accBodyBank">
+            <p class="muted" style="margin: 0 0 8px;">Data rekening ini ditampilkan ke Bendahara / Admin saat memproses penggantian Dana Pribadi Anda.</p>
+            <div id="bankMsg"></div>
+            <label for="inpBankNama">Nama Bank / E-Wallet</label>
+            <input type="text" id="inpBankNama" placeholder="Mis: BCA / Mandiri / BRI / GoPay" />
+            <label for="inpBankRekening">Nomor Rekening / No. HP E-Wallet</label>
+            <input type="text" id="inpBankRekening" inputmode="numeric" placeholder="Mis: 1234567890" />
+            <label for="inpBankAtasNama">Atas Nama</label>
+            <input type="text" id="inpBankAtasNama" placeholder="Nama pemilik rekening" />
+            <button type="button" class="btn btn-success" id="btnSimpanBank">Simpan Rekening</button>
           </div>
-          <div><label for="usrBidang">Bidang</label><input type="text" id="usrBidang" placeholder="Artis" /></div>
         </div>
-        <button type="button" class="btn btn-success" id="btnSimpanUser">Simpan / Update Pengguna</button>
-        <div id="listUsers" style="margin-top: 12px;"></div>
+
+        <div class="card acc-item" id="cardPinSettings">
+          <button type="button" class="acc-header" id="btnAccPin" data-acc-target="accBodyPin" aria-expanded="false" aria-controls="accBodyPin">
+            <span>
+              <span class="acc-title">Keamanan &amp; Ganti PIN</span>
+              <span class="acc-sub" id="accSubPin">PIN angka 4–8 digit</span>
+            </span>
+            <span class="acc-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div class="acc-body hidden" id="accBodyPin">
+            <div id="pinMsg"></div>
+            <label for="inpPinBaru">PIN Baru (4–8 digit angka)</label>
+            <div class="input-pass-wrap">
+              <input type="password" id="inpPinBaru" inputmode="numeric" maxlength="8" placeholder="Contoh: 4821" />
+              <button type="button" class="btn-eye" data-toggle-pin="inpPinBaru" aria-label="Tampilkan atau sembunyikan PIN baru">👁️</button>
+            </div>
+            <label for="inpPinBaruConfirm">Ulangi PIN Baru</label>
+            <div class="input-pass-wrap">
+              <input type="password" id="inpPinBaruConfirm" inputmode="numeric" maxlength="8" placeholder="Ketik ulang PIN baru" />
+              <button type="button" class="btn-eye" data-toggle-pin="inpPinBaruConfirm" aria-label="Tampilkan atau sembunyikan konfirmasi PIN">👁️</button>
+            </div>
+            <button type="button" class="btn" id="btnGantiPin">Simpan PIN Baru</button>
+          </div>
+        </div>
+
+        <div class="card acc-item" id="cardCategorySettings">
+          <button type="button" class="acc-header" id="btnAccKategori" data-acc-target="accBodyKategori" aria-expanded="false" aria-controls="accBodyKategori">
+            <span>
+              <span class="acc-title">Kelola Kategori Event Ini</span>
+              <span class="acc-sub" id="accSubKategori">Daftar kategori pengeluaran</span>
+            </span>
+            <span class="acc-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div class="acc-body hidden" id="accBodyKategori">
+            <div id="katMsg"></div>
+            <div class="grid-2">
+              <div><label for="katBidang">Bidang</label><input type="text" id="katBidang" placeholder="Produksi" /></div>
+              <div><label for="katNama">Nama Kategori</label><input type="text" id="katNama" placeholder="Genset" /></div>
+            </div>
+            <button type="button" class="btn" id="btnTambahKat">Tambah Kategori</button>
+            <div id="listKategori" style="margin-top: 12px;"></div>
+          </div>
+        </div>
+
+        <div class="card acc-item" id="cardThemeSettings">
+          <button type="button" class="acc-header" id="btnAccTheme" data-acc-target="accBodyTheme" aria-expanded="false" aria-controls="accBodyTheme">
+            <span>
+              <span class="acc-title">Tampilan Latar Aplikasi</span>
+              <span class="acc-sub" id="accSubTheme">Mode Malam / Siang</span>
+            </span>
+            <span class="acc-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div class="acc-body hidden" id="accBodyTheme">
+            <p class="muted" style="margin: 0 0 8px;">Sesuaikan tema warna aplikasi agar nyaman di dalam venue maupun di luar ruangan.</p>
+            <button type="button" class="btn btn-secondary" id="btnToggleTheme" style="margin-top:0;">Ganti Latar Siang / Malam</button>
+          </div>
+        </div>
       </div>
 
       <button type="button" class="btn btn-danger" id="btnLogout">Keluar dari Akun</button>

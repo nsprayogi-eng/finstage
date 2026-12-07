@@ -1,5 +1,6 @@
 import {
   APP_CONFIG,
+  SUPER_ADMIN_EMAIL,
   computeDashboardMetrics,
   escapeHtml,
   formatThousands,
@@ -7,6 +8,7 @@ import {
   readStore,
   removeStore,
   rp,
+  sanitizePinDigits,
   todayStr,
   writeStore
 } from './config.js';
@@ -45,12 +47,14 @@ let sharedAudioCtx = null;
 let ignoreNextPop = false;
 let confirmResolver = null;
 let cachedUsers = [];
+let editingUserEmail = '';
 let toastTimer = null;
 
 /* ==================== INISIALISASI TEMA, SUARA & SW ==================== */
 const savedTheme = readStore('finstage_theme', 'konser_theme', '');
 if (savedTheme) document.documentElement.setAttribute('data-theme', savedTheme);
 $('btnSound').textContent = state.soundOn ? '🔊' : '🔇';
+updateAccountSummaries();
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -136,6 +140,20 @@ bindNominalInput('editNominal', 'editNominalPreview');
 bindNominalInput('rabPagu', 'rabPaguPreview');
 bindNominalInput('retNominal', 'retNominalPreview');
 bindNominalInput('needEstimasi', 'needEstimasiPreview');
+
+function bindPinInput(inputId) {
+  const el = $(inputId);
+  if (!el) return;
+  el.addEventListener('input', () => {
+    const clean = sanitizePinDigits(el.value, 8);
+    if (el.value !== clean) el.value = clean;
+  });
+}
+
+bindPinInput('loginPin');
+bindPinInput('inpPinBaru');
+bindPinInput('inpPinBaruConfirm');
+bindPinInput('usrPin');
 
 document.querySelectorAll('[data-toggle-pin]').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -522,7 +540,7 @@ async function initApp() {
 $('formLogin').addEventListener('submit', async (e) => {
   e.preventDefault();
   const email = $('loginEmail').value.trim();
-  const pin = $('loginPin').value.trim();
+  const pin = sanitizePinDigits($('loginPin').value, 8);
   const url = $('loginApiUrl').value.trim() || APP_CONFIG.defaultApiUrl;
 
   try {
@@ -752,6 +770,9 @@ function enterEventApp(shouldFetch, initialTab = 'beranda', replaceRoute = false
   $('inpBankRekening').value = (state.user && state.user.bank_rekening) || '';
   $('inpBankAtasNama').value = (state.user && (state.user.bank_atas_nama || state.user.nama)) || '';
   showMsg('bankMsg', '', 'info');
+  showMsg('pinMsg', '', 'info');
+  showMsg('katMsg', '', 'info');
+  showMsg('userMsg', '', 'info');
   showMsg('retMsg', '', 'info');
   showMsg('rabMsg', '', 'info');
   showMsg('needMsg', '', 'info');
@@ -784,7 +805,10 @@ function enterEventApp(shouldFetch, initialTab = 'beranda', replaceRoute = false
   if ($('listAuditLogs')) {
     $('listAuditLogs').innerHTML = '<span class="muted">Memuat jejak audit...</span>';
   }
-  syncUsrBidangField();
+  $('searchUsers').value = '';
+  collapseAllAccSections();
+  resetUserForm();
+  updateAccountSummaries();
 
   activateTabUI(initialTab);
   navigateHash({ view: 'event', eventId: state.eventId, tab: initialTab }, { replace: replaceRoute });
@@ -834,6 +858,10 @@ async function performLogout() {
   state.eventId = '';
   state.eventName = '';
   state.events = [];
+  cachedUsers = [];
+  $('searchUsers').value = '';
+  collapseAllAccSections();
+  resetUserForm();
   resetEventState();
   clearActiveNeed();
   showLoginView('Anda telah keluar dari akun.', 'info');
@@ -980,10 +1008,12 @@ function applyBootstrap(boot) {
   renderDashboard(boot.dashboard);
   updateHeroXp();
   populateBidangDropdown();
+  renderUsrBidangQuickChips();
   renderNeeds();
   renderCategoriesList();
   renderRiwayat();
   renderReimburs();
+  updateAccountSummaries();
 }
 
 function updateHeroXp() {
@@ -1956,6 +1986,10 @@ function renderCategoriesList() {
   const isAdmin = state.user && state.user.peran === 'admin';
   const isLocked = Boolean(state.dashboard && state.dashboard.eventStatus === 'selesai');
   $('btnTambahKat').disabled = isLocked;
+  const activeCatCount = state.categories.filter((c) => c.aktif === 'ya').length;
+  $('accSubKategori').textContent = state.categories.length
+    ? `${activeCatCount} aktif dari ${state.categories.length} kategori`
+    : 'Belum ada kategori';
   $('listKategori').innerHTML = state.categories.length
     ? state.categories
         .map(
@@ -2810,6 +2844,7 @@ $('btnSimpanBank').addEventListener('click', async () => {
         bank_atas_nama: res.bank_atas_nama
       };
     }
+    updateAccountSummaries();
     showGameToast('REKENING DISIMPAN!', 'coin');
     showMsg('bankMsg', 'Data rekening penerima reimburs berhasil disimpan.', 'success');
     renderReimburs();
@@ -2820,17 +2855,84 @@ $('btnSimpanBank').addEventListener('click', async () => {
   }
 });
 
-/* ==================== AKUN & KELOLA PENGGUNA ==================== */
+/* ==================== AKUN, ACCORDION & KELOLA PENGGUNA ==================== */
+const DEFAULT_QUICK_BIDANGS = ['Produksi', 'Acara', 'Artis', 'Konsumsi', 'Logistik', 'Dokumentasi'];
+
+function openAccSection(bodyId) {
+  const listEl = $('accSettingsList');
+  if (!listEl) return;
+  listEl.querySelectorAll('.acc-header').forEach((hdr) => {
+    const targetId = hdr.dataset.accTarget;
+    const bodyEl = $(targetId);
+    const itemEl = hdr.closest('.acc-item');
+    const isTarget = targetId === bodyId;
+    if (bodyEl) bodyEl.classList.toggle('hidden', !isTarget);
+    if (itemEl) itemEl.classList.toggle('open', isTarget);
+    hdr.setAttribute('aria-expanded', isTarget ? 'true' : 'false');
+  });
+}
+
+function collapseAllAccSections() {
+  const listEl = $('accSettingsList');
+  if (!listEl) return;
+  listEl.querySelectorAll('.acc-header').forEach((hdr) => {
+    const targetId = hdr.dataset.accTarget;
+    const bodyEl = $(targetId);
+    const itemEl = hdr.closest('.acc-item');
+    if (bodyEl) bodyEl.classList.add('hidden');
+    if (itemEl) itemEl.classList.remove('open');
+    hdr.setAttribute('aria-expanded', 'false');
+  });
+}
+
+$('accSettingsList').querySelectorAll('.acc-header').forEach((hdr) => {
+  hdr.addEventListener('click', () => {
+    const targetId = hdr.dataset.accTarget;
+    const bodyEl = $(targetId);
+    const isCurrentlyOpen = bodyEl && !bodyEl.classList.contains('hidden');
+    if (isCurrentlyOpen) {
+      collapseAllAccSections();
+    } else {
+      openAccSection(targetId);
+    }
+  });
+});
+
+function updateAccountSummaries() {
+  const currTheme = document.documentElement.getAttribute('data-theme');
+  $('accSubTheme').textContent =
+    currTheme === 'light' ? 'Aktif: Latar Siang (Terang)' : 'Aktif: Latar Malam (Gelap)';
+
+  if (state.user && state.user.bank_nama && state.user.bank_rekening) {
+    $('accSubBank').textContent = `${state.user.bank_nama} • ${state.user.bank_rekening}`;
+  } else {
+    $('accSubBank').textContent = 'Belum diatur';
+  }
+
+  if (state.user) {
+    const isSuper = Boolean(
+      state.user.is_super_admin ||
+        String(state.user.email || '').trim().toLowerCase() === SUPER_ADMIN_EMAIL
+    );
+    $('accRoleBadge').textContent = isSuper
+      ? 'SUPER ADMIN'
+      : state.user.peran === 'admin'
+        ? 'ADMIN'
+        : `PIC ${state.user.bidang || ''}`;
+  }
+}
+
 $('btnToggleTheme').addEventListener('click', () => {
   const curr = document.documentElement.getAttribute('data-theme');
   const next = curr === 'light' ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', next);
   writeStore('finstage_theme', next);
+  updateAccountSummaries();
 });
 
 $('btnGantiPin').addEventListener('click', async () => {
-  const pinBaru = $('inpPinBaru').value.trim();
-  const pinConfirm = $('inpPinBaruConfirm').value.trim();
+  const pinBaru = sanitizePinDigits($('inpPinBaru').value, 8);
+  const pinConfirm = sanitizePinDigits($('inpPinBaruConfirm').value, 8);
   if (!/^\d{4,8}$/.test(pinBaru)) {
     return showMsg('pinMsg', 'PIN baru harus berupa 4–8 digit angka.', 'danger');
   }
@@ -2850,6 +2952,29 @@ $('btnGantiPin').addEventListener('click', async () => {
   }
 });
 
+function renderUsrBidangQuickChips() {
+  const wrap = $('usrBidangChips');
+  if (!wrap) return;
+  const options = dedupeCaseInsensitive([...DEFAULT_QUICK_BIDANGS, ...collectKnownBidangs()]);
+  const current = ($('usrBidang').value || '').trim().toLowerCase();
+  wrap.innerHTML = options
+    .map((b) => {
+      const isSelected = current && b.toLowerCase() === current;
+      return `<button type="button" class="need-chip${isSelected ? ' active' : ''}" data-bidang="${escapeHtml(b)}">${escapeHtml(b)}</button>`;
+    })
+    .join('');
+
+  wrap.querySelectorAll('.need-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      if ($('usrPeran').value === 'admin') return;
+      $('usrBidang').value = chip.dataset.bidang || '';
+      renderUsrBidangQuickChips();
+      if (!$('usrNama').value.trim()) $('usrNama').focus();
+      else if (!$('usrEmail').value.trim()) $('usrEmail').focus();
+    });
+  });
+}
+
 function syncUsrBidangField() {
   const isUsrAdmin = $('usrPeran').value === 'admin';
   if (isUsrAdmin) {
@@ -2859,44 +2984,201 @@ function syncUsrBidangField() {
     if ($('usrBidang').value === 'Semua') $('usrBidang').value = '';
     $('usrBidang').disabled = false;
   }
+  $('wrapUsrBidangChips').classList.toggle('hidden', isUsrAdmin);
+  $('btnSimpanUser').textContent = editingUserEmail
+    ? 'Simpan Perubahan Akun'
+    : isUsrAdmin
+      ? 'Buat Akun Admin'
+      : 'Buat Akun PIC';
 }
 $('usrPeran').addEventListener('change', syncUsrBidangField);
+$('usrBidang').addEventListener('input', renderUsrBidangQuickChips);
+
+function resetUserForm() {
+  editingUserEmail = '';
+  $('usrEmail').value = '';
+  $('usrEmail').readOnly = false;
+  $('usrEmail').classList.remove('input-readonly');
+  $('usrNama').value = '';
+  $('usrPin').value = '';
+  $('usrPin').placeholder = 'Maks. 8 angka';
+  $('lblUsrPin').textContent = 'PIN (4–8 digit)';
+  $('usrPeran').disabled = false;
+  $('usrPeran').value = 'pic';
+  $('usrBidang').value = '';
+  $('usrFormModeBadge').textContent = 'Buat Akun Baru';
+  $('btnBatalEditUser').classList.add('hidden');
+  syncUsrBidangField();
+  renderUsrBidangQuickChips();
+}
+
+$('btnBatalEditUser').addEventListener('click', () => {
+  resetUserForm();
+  showMsg('userMsg', 'Mode edit dibatalkan.', 'info');
+});
+
+function renderUsersListUI() {
+  const q = String($('searchUsers').value || '').trim().toLowerCase();
+  const filtered = cachedUsers.filter((u) => {
+    if (!q) return true;
+    return `${u.nama || ''} ${u.email || ''} ${u.bidang || ''} ${u.peran || ''}`
+      .toLowerCase()
+      .includes(q);
+  });
+
+  const actorEmail = String((state.user && state.user.email) || state.email || '').trim().toLowerCase();
+  const actorIsSuper = Boolean(
+    (state.user && state.user.is_super_admin) || actorEmail === SUPER_ADMIN_EMAIL
+  );
+
+  $('listUsers').innerHTML = filtered.length
+    ? filtered
+        .map((u) => {
+          const email = String(u.email || '').trim().toLowerCase();
+          const isSuper = Boolean(u.is_super_admin || email === SUPER_ADMIN_EMAIL);
+          const isSelf = email === actorEmail;
+          const isActive = u.aktif !== false;
+          const rolePill = isSuper
+            ? '<span class="pill pill-kas">SUPER ADMIN</span>'
+            : u.peran === 'admin'
+              ? '<span class="pill pill-kas">ADMIN</span>'
+              : `<span class="pill pill-kas">PIC • ${escapeHtml(u.bidang || '-')}</span>`;
+          const statusPill = isActive
+            ? '<span class="pill pill-ok">AKTIF</span>'
+            : '<span class="pill pill-err">NONAKTIF</span>';
+
+          const canEdit = !isSuper || actorIsSuper;
+          const canToggleOrDelete = !isSuper && !isSelf && (u.peran !== 'admin' || actorIsSuper);
+
+          const editBtn = canEdit
+            ? `<button type="button" class="btn btn-secondary btn-sm btn-edit-usr" data-email="${escapeHtml(email)}">Edit</button>`
+            : '';
+          const toggleBtn = canToggleOrDelete
+            ? `<button type="button" class="btn btn-secondary btn-sm btn-toggle-usr" data-email="${escapeHtml(email)}">${isActive ? 'Nonaktifkan' : 'Aktifkan'}</button>`
+            : '';
+          const delBtn = canToggleOrDelete
+            ? `<button type="button" class="btn btn-danger btn-sm btn-del-usr" data-email="${escapeHtml(email)}">Hapus</button>`
+            : '';
+
+          return `
+            <div class="list-item${isActive ? '' : ' user-item-inactive'}">
+              <div class="row-between" style="align-items:flex-start; gap:8px;">
+                <div>
+                  <strong>${escapeHtml(u.nama)}</strong>${isSelf ? ' <span class="muted">(Anda)</span>' : ''}
+                  <div class="muted">${escapeHtml(email)}</div>
+                </div>
+                <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap; justify-content:flex-end;">
+                  ${rolePill}${statusPill}
+                </div>
+              </div>
+              ${editBtn || toggleBtn || delBtn ? `<div class="user-actions">${editBtn}${toggleBtn}${delBtn}</div>` : ''}
+            </div>`;
+        })
+        .join('')
+    : '<span class="muted">Tidak ada akun pengguna yang cocok.</span>';
+
+  $('listUsers').querySelectorAll('.btn-edit-usr').forEach((b) => {
+    b.addEventListener('click', () => {
+      const targetEmail = String(b.dataset.email || '').toLowerCase();
+      const u = cachedUsers.find((x) => String(x.email || '').toLowerCase() === targetEmail);
+      if (!u) return;
+      const isSuper = Boolean(u.is_super_admin || targetEmail === SUPER_ADMIN_EMAIL);
+      const isSelf = targetEmail === actorEmail;
+
+      editingUserEmail = targetEmail;
+      openAccSection('accBodyUsers');
+      $('usrEmail').value = u.email || '';
+      $('usrEmail').readOnly = true;
+      $('usrEmail').classList.add('input-readonly');
+      $('usrNama').value = u.nama || '';
+      $('usrPin').value = '';
+      $('usrPin').placeholder = 'Kosongkan jika tetap';
+      $('lblUsrPin').textContent = 'Reset PIN (opsional)';
+      $('usrPeran').value = u.peran === 'admin' ? 'admin' : 'pic';
+      $('usrPeran').disabled = isSuper || isSelf;
+      $('usrBidang').value = u.bidang || '';
+      $('usrFormModeBadge').textContent = `Edit: ${u.email}`;
+      $('btnBatalEditUser').classList.remove('hidden');
+      syncUsrBidangField();
+      renderUsrBidangQuickChips();
+      showMsg('userMsg', `Mode edit untuk ${u.email}. Kosongkan PIN jika tidak ingin mengubahnya.`, 'info');
+      $('usrFormBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+
+  $('listUsers').querySelectorAll('.btn-toggle-usr').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const targetEmail = String(b.dataset.email || '').toLowerCase();
+      const u = cachedUsers.find((x) => String(x.email || '').toLowerCase() === targetEmail);
+      if (!u) return;
+      const isCurrentlyActive = u.aktif !== false;
+      const ok = await showConfirmModal(
+        isCurrentlyActive ? 'Nonaktifkan Akun' : 'Aktifkan Akun',
+        isCurrentlyActive
+          ? `Nonaktifkan akun "${u.nama}" (${u.email})?\nSesi aktif pengguna ini akan langsung dicabut dan ia tidak dapat login sampai diaktifkan kembali.`
+          : `Aktifkan kembali akun "${u.nama}" (${u.email}) agar dapat login ke FinStage?`,
+        isCurrentlyActive ? 'Ya, Nonaktifkan' : 'Ya, Aktifkan',
+        isCurrentlyActive
+      );
+      if (!ok) return;
+      try {
+        b.disabled = true;
+        await apiCall('toggleUserStatus', {
+          target_email: u.email,
+          aktif: isCurrentlyActive ? 'tidak' : 'ya'
+        });
+        showGameToast(isCurrentlyActive ? 'AKUN DINONAKTIFKAN!' : 'AKUN DIAKTIFKAN!', 'coin');
+        showMsg(
+          'userMsg',
+          `Akun ${u.email} berhasil ${isCurrentlyActive ? 'dinonaktifkan' : 'diaktifkan kembali'}.`,
+          'success'
+        );
+        await loadUsersList();
+      } catch (err) {
+        showMsg('userMsg', err.message, 'danger');
+        b.disabled = false;
+      }
+    });
+  });
+
+  $('listUsers').querySelectorAll('.btn-del-usr').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const targetEmail = String(b.dataset.email || '').toLowerCase();
+      const u = cachedUsers.find((x) => String(x.email || '').toLowerCase() === targetEmail);
+      if (!u) return;
+      const ok = await showConfirmModal(
+        'Hapus Akun Permanen',
+        `Hapus permanen akun "${u.nama}" (${u.email})?\n• Sesi login akun ini akan langsung dicabut.\n• Riwayat pengeluaran yang pernah dicatat tetap aman di LPJ.`,
+        'Ya, Hapus Akun',
+        true
+      );
+      if (!ok) return;
+      try {
+        b.disabled = true;
+        await apiCall('deleteUser', { target_email: u.email });
+        if (editingUserEmail === targetEmail) resetUserForm();
+        showGameToast('AKUN DIHAPUS!', 'coin');
+        showMsg('userMsg', `Akun ${u.email} berhasil dihapus permanen.`, 'success');
+        await loadUsersList();
+      } catch (err) {
+        showMsg('userMsg', err.message, 'danger');
+        b.disabled = false;
+      }
+    });
+  });
+}
+
+$('searchUsers').addEventListener('input', renderUsersListUI);
 
 async function loadUsersList() {
   try {
     const { users } = await apiCall('getUsers');
     cachedUsers = users || [];
+    const activeCount = cachedUsers.filter((u) => u.aktif !== false).length;
+    $('accSubUsers').textContent = `${activeCount} aktif • ${cachedUsers.length} akun terdaftar`;
     populateNeedDropdowns();
-    $('listUsers').innerHTML = cachedUsers.length
-      ? cachedUsers
-          .map(
-            (u, idx) => `
-            <div class="list-item row-between" style="align-items:center;">
-              <div>
-                <strong>${escapeHtml(u.nama)}</strong> (${escapeHtml(u.peran)})
-                <div class="muted">${escapeHtml(u.email)} • ${escapeHtml(u.bidang)}</div>
-              </div>
-              <button type="button" class="btn btn-secondary btn-sm btn-edit-usr" data-idx="${idx}">Edit</button>
-            </div>`
-          )
-          .join('')
-      : '<span class="muted">Belum ada pengguna terdaftar.</span>';
-
-    $('listUsers').querySelectorAll('.btn-edit-usr').forEach((b) => {
-      b.addEventListener('click', () => {
-        const u = cachedUsers[Number(b.dataset.idx)];
-        if (!u) return;
-        $('usrEmail').value = u.email || '';
-        $('usrNama').value = u.nama || '';
-        $('usrPin').value = '';
-        $('usrPin').placeholder = 'Kosongkan jika PIN tetap';
-        $('usrPeran').value = u.peran === 'admin' ? 'admin' : 'pic';
-        $('usrBidang').value = u.bidang || '';
-        syncUsrBidangField();
-        showMsg('userMsg', `Mode edit untuk ${u.email}.`, 'info');
-        $('cardAdminUsers').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-    });
+    renderUsrBidangQuickChips();
+    renderUsersListUI();
   } catch (e) {
     console.warn('loadUsersList error:', e);
     $('listUsers').innerHTML = '<span class="muted">Gagal memuat daftar pengguna.</span>';
@@ -2904,24 +3186,77 @@ async function loadUsersList() {
 }
 
 $('btnSimpanUser').addEventListener('click', async () => {
+  const email = $('usrEmail').value.trim().toLowerCase();
+  const nama = $('usrNama').value.trim();
+  const pin = sanitizePinDigits($('usrPin').value, 8);
+  const peran = $('usrPeran').value === 'admin' ? 'admin' : 'pic';
+  const bidang = peran === 'admin' ? 'Semua' : $('usrBidang').value.trim();
+
+  if (!email || !nama || (peran === 'pic' && !bidang)) {
+    return showMsg('userMsg', 'Email, nama, dan bidang PIC wajib diisi.', 'danger');
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return showMsg('userMsg', 'Format email pengguna tidak valid.', 'danger');
+  }
+
+  const isEditing = Boolean(editingUserEmail);
+  if (!isEditing) {
+    const duplicate = cachedUsers.some(
+      (u) => String(u.email || '').trim().toLowerCase() === email
+    );
+    if (duplicate) {
+      return showMsg(
+        'userMsg',
+        'Email sudah terdaftar. Gunakan tombol "Edit" pada daftar akun di bawah jika ingin mengubah akun tersebut.',
+        'danger'
+      );
+    }
+    if (!/^\d{4,8}$/.test(pin)) {
+      return showMsg('userMsg', 'PIN akun baru wajib 4–8 digit angka.', 'danger');
+    }
+
+    const ok = await showConfirmModal(
+      peran === 'pic' ? 'Konfirmasi Buat Akun PIC' : 'Konfirmasi Buat Akun Admin',
+      peran === 'pic'
+        ? `Buat akun PIC baru dengan rincian berikut?\n• Nama: ${nama}\n• Email: ${email}\n• Bidang: ${bidang}\n• PIN Awal: ${pin} (${pin.length} digit)\n\nPastikan email, bidang, dan PIN sudah benar sebelum disimpan.`
+        : `Buat akun Admin Kas Induk baru?\n• Nama: ${nama}\n• Email: ${email}\n• Akses: Semua Bidang\n• PIN Awal: ${pin} (${pin.length} digit)`,
+      peran === 'pic' ? 'Ya, Buat Akun PIC' : 'Ya, Buat Akun Admin',
+      false
+    );
+    if (!ok) return;
+  } else {
+    if (pin && !/^\d{4,8}$/.test(pin)) {
+      return showMsg('userMsg', 'PIN baru harus 4–8 digit angka.', 'danger');
+    }
+    const ok = await showConfirmModal(
+      'Konfirmasi Simpan Perubahan',
+      `Simpan perubahan untuk ${email}?\n• Nama: ${nama}\n• Peran: ${peran === 'admin' ? 'Admin Kas Induk' : 'PIC Bidang'}\n• Bidang: ${bidang}\n• PIN: ${pin ? 'Diubah ke PIN baru (' + pin.length + ' digit)' : 'Tetap (tidak berubah)'}`,
+      'Ya, Simpan',
+      false
+    );
+    if (!ok) return;
+  }
+
   try {
     $('btnSimpanUser').disabled = true;
+    showMsg('userMsg', '', 'info');
     await apiCall('saveUser', {
-      target_email: $('usrEmail').value.trim(),
-      nama: $('usrNama').value.trim(),
-      pin: $('usrPin').value.trim(),
-      peran: $('usrPeran').value,
-      bidang: $('usrBidang').value.trim()
+      target_email: email,
+      nama,
+      pin,
+      peran,
+      bidang
     });
-    $('usrEmail').value = '';
-    $('usrNama').value = '';
-    $('usrPin').value = '';
-    $('usrPin').placeholder = 'Isi untuk baru/reset';
-    $('usrPeran').value = 'pic';
-    $('usrBidang').value = '';
-    syncUsrBidangField();
-    showMsg('userMsg', 'Data pengguna berhasil disimpan!', 'success');
-    loadUsersList();
+    resetUserForm();
+    showGameToast(isEditing ? 'AKUN DIPERBARUI!' : 'AKUN DIBUAT!', 'coin');
+    showMsg(
+      'userMsg',
+      isEditing
+        ? `Perubahan akun ${email} berhasil disimpan!`
+        : `Akun ${peran === 'pic' ? 'PIC' : 'Admin'} (${email}) berhasil dibuat!`,
+      'success'
+    );
+    await loadUsersList();
   } catch (err) {
     showMsg('userMsg', err.message, 'danger');
   } finally {

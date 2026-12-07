@@ -21,6 +21,8 @@ export const APP_CONFIG = {
   defaultApiUrl: resolveDefaultApiUrl()
 };
 
+export const SUPER_ADMIN_EMAIL = 'admin@finstage.id';
+
 export function readStore(newKey, oldKey = '', fallback = '') {
   if (typeof localStorage === 'undefined') return fallback;
   try {
@@ -90,6 +92,10 @@ export function formatThousands(raw) {
   if (!digits) return '';
   const cleaned = digits.replace(/^0+(?=\d)/, '');
   return Number(cleaned).toLocaleString('id-ID');
+}
+
+export function sanitizePinDigits(raw, maxLen = 8) {
+  return String(raw == null ? '' : raw).replace(/\D/g, '').slice(0, maxLen);
 }
 
 export function computeDashboardMetrics(d) {

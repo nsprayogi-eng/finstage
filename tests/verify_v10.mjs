@@ -4,11 +4,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  SUPER_ADMIN_EMAIL,
   computeDashboardMetrics,
   formatThousands,
   parseNominal,
   resolveDefaultApiUrl,
-  rp
+  rp,
+  sanitizePinDigits
 } from '../public/js/config.js';
 import { classifyApiError } from '../public/js/api.js';
 import { processSyncBatch } from '../public/js/offline-db.js';
@@ -396,6 +398,64 @@ test('Static Integrity: APP_SHELL, manifest icons, dan seluruh DOM ID cocok', ()
       assert.ok(htmlIds.has(domId), `ID '${domId}' dirujuk di js/${jf} tetapi tidak ada di index.html`);
     }
   }
+});
+
+/* ==================== TEST 7: REVISI P1 & P2 (SUPER ADMIN, 8-DIGIT PIN, ACCORDION, HUD) ==================== */
+test('Revisi P1/P2: Super Admin, batas 8 digit PIN, konfirmasi PIC, HUD simetris, & Tab Akun accordion', () => {
+  assert.equal(SUPER_ADMIN_EMAIL, 'admin@finstage.id');
+  assert.equal(sanitizePinDigits('1234567899'), '12345678');
+  assert.equal(sanitizePinDigits('12a34-56 789'), '12345678');
+  assert.equal(sanitizePinDigits('0123'), '0123');
+
+  const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(PUBLIC_DIR, 'css/app.css'), 'utf8');
+  const appJs = fs.readFileSync(path.join(PUBLIC_DIR, 'js/app.js'), 'utf8');
+
+  for (const pinId of ['loginPin', 'inpPinBaru', 'inpPinBaruConfirm', 'usrPin']) {
+    const tagMatch = html.match(new RegExp(`<input[^>]*id="${pinId}"[^>]*>`));
+    assert.ok(tagMatch, `Input PIN #${pinId} tidak ditemukan di index.html`);
+    assert.ok(tagMatch[0].includes('maxlength="8"'), `Input #${pinId} harus memiliki maxlength="8"`);
+  }
+
+  for (const accId of [
+    'accSettingsList',
+    'cardAdminUsers',
+    'cardBankProfile',
+    'cardPinSettings',
+    'cardCategorySettings',
+    'cardThemeSettings',
+    'usrFormModeBadge',
+    'btnBatalEditUser',
+    'usrBidangChips',
+    'searchUsers'
+  ]) {
+    assert.ok(html.includes(`id="${accId}"`), `Elemen #${accId} tidak ditemukan di index.html`);
+  }
+
+  const accHeaderMatches = [...html.matchAll(/class="acc-header"/g)];
+  const accBodyMatches = [...html.matchAll(/class="acc-body hidden"/g)];
+  assert.equal(accHeaderMatches.length, 5, 'Tab Akun harus memiliki 5 bagian accordion');
+  assert.equal(accBodyMatches.length, 5, 'Seluruh isi accordion Tab Akun harus collapsed secara default');
+
+  assert.ok(
+    appJs.includes("apiCall('toggleUserStatus'") && appJs.includes("apiCall('deleteUser'"),
+    'app.js harus memanggil action toggleUserStatus dan deleteUser'
+  );
+  assert.ok(
+    appJs.includes('Konfirmasi Buat Akun PIC') && /btnSimpanUser[\s\S]*showConfirmModal/.test(appJs),
+    'btnSimpanUser harus mewajibkan modal konfirmasi sebelum menyimpan akun PIC'
+  );
+
+  assert.ok(
+    html.includes('class="hud-actions"') &&
+      html.includes('hud-btn-icon') &&
+      html.includes('hud-btn-event'),
+    'Class simetri HUD (.hud-actions, .hud-btn-icon, .hud-btn-event) tidak ditemukan di index.html'
+  );
+  assert.ok(
+    /\.resource-bar\s*\{[\s\S]*?grid-template-columns:\s*repeat\(3/.test(css),
+    '.resource-bar di app.css harus menggunakan grid 3 kolom yang simetris'
+  );
 });
 
 console.log(`\nALL ${passed} TESTS PASSED!`);

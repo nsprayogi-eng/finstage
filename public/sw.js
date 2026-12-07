@@ -1,4 +1,4 @@
-// Service Worker untuk PWA FinStage (v10 - Daftar Kebutuhan & Supervisi PIC)
+// Service Worker untuk PWA FinStage (v10 - Rev P1/P2 Super Admin & Akun Accordion)
 const CACHE_NAME = 'finstage-v10';
 const NETWORK_TIMEOUT_MS = 3500;
 
@@ -25,7 +25,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then((cache) => cache.addAll(APP_SHELL.map((u) => new Request(u, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });
