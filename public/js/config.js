@@ -148,8 +148,9 @@ export function computeDashboardMetrics(d) {
   if (!d) {
     return {
       isAdmin: false,
+      noBudgetYet: true,
       persen: 0,
-      persenTersisa: 100,
+      persenTersisa: 0,
       peringatanKritis: false,
       sisaFisik: 0,
       sisaBersih: 0,
@@ -177,6 +178,7 @@ export function computeDashboardMetrics(d) {
     const totalRab = Number(d.totalRab || 0);
     const sisaBersih = sisaFisik - belumReimburs;
     const totalBebanKomitmen = totalBelanjaRiil + belumReimburs;
+    const noBudgetYet = totalModal <= 0 && totalBebanKomitmen <= 0 && totalSetorBalik <= 0;
 
     let persen = 0;
     if (sisaBersih < 0 || (totalModal <= 0 && totalBebanKomitmen > 0)) {
@@ -192,6 +194,7 @@ export function computeDashboardMetrics(d) {
 
     return {
       isAdmin: true,
+      noBudgetYet,
       totalModal,
       totalSetorBalik,
       totalBelanjaRiil,
@@ -202,7 +205,7 @@ export function computeDashboardMetrics(d) {
       sisaKasInduk,
       totalRab,
       persen,
-      persenTersisa: Math.max(0, 100 - persen),
+      persenTersisa: noBudgetYet ? 0 : Math.max(0, 100 - persen),
       peringatanKritis
     };
   }
@@ -216,6 +219,7 @@ export function computeDashboardMetrics(d) {
       : danaDiterima - terpakaiPic - disetorBalik;
   const belumReimburs = Number(d.belumReimburs || 0);
   const settledOrSpent = terpakaiPic + disetorBalik;
+  const noBudgetYet = danaDiterima <= 0 && terpakaiPic <= 0 && disetorBalik <= 0 && belumReimburs <= 0;
 
   let persen = 0;
   if (sisaPic < 0 || (danaDiterima <= 0 && terpakaiPic > 0)) {
@@ -229,13 +233,14 @@ export function computeDashboardMetrics(d) {
 
   return {
     isAdmin: false,
+    noBudgetYet,
     danaDiterima,
     disetorBalik,
     terpakaiPic,
     sisaPic,
     belumReimburs,
     persen,
-    persenTersisa: Math.max(0, 100 - persen),
+    persenTersisa: noBudgetYet ? 0 : Math.max(0, 100 - persen),
     peringatanKritis
   };
 }

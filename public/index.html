@@ -154,7 +154,7 @@
           <span class="pill" style="background:#fde047; color:#2b1810;" id="rankBadge">ROOKIE</span>
         </div>
         <div class="game-bar-wrap" style="height: 11px; margin-top: 8px;">
-          <div class="game-bar xp" id="xpBar" style="width: 20%;"></div>
+          <div class="game-bar xp" id="xpBar" style="width: 0%;"></div>
         </div>
         <div class="xp-meta">
           <span id="lblEventAktif">Event: -</span>
@@ -177,8 +177,8 @@
         <div class="stat-box" style="margin-bottom: 10px;">
           <div class="stat-label" id="lblSisaUtama">Sisa Kas</div>
           <div class="stat-val" id="valSisaUtama" style="font-size: 22px;">Rp 0</div>
-          <div class="game-bar-wrap"><div class="game-bar" id="progBar" style="width: 100%;"></div></div>
-          <div class="muted" id="valPersen">0% terpakai</div>
+          <div class="game-bar-wrap"><div class="game-bar" id="progBar" style="width: 0%;"></div></div>
+          <div class="muted" id="valPersen">Belum dimulai (0%)</div>
         </div>
         <div class="grid-2">
           <div class="stat-box">
@@ -328,18 +328,18 @@
         <div class="card" id="cardAddNeed">
           <h3>+ Tambah Item Kebutuhan</h3>
           <div id="needMsg"></div>
-          <div class="grid-2">
-            <div>
+          <div class="need-cat-row">
+            <div class="need-cat-col">
               <label for="needBidang">Bidang</label>
               <select id="needBidang"></select>
             </div>
-            <div>
+            <div class="need-cat-col">
               <label for="needKategori">Kategori (opsional)</label>
               <select id="needKategori"></select>
             </div>
-          </div>
-          <div style="margin-top: 8px; display: flex; justify-content: flex-end;">
-            <button type="button" class="btn btn-secondary btn-sm" id="btnToggleNeedAddCat">+ Tambah Kategori Bidang</button>
+            <div class="need-cat-add">
+              <button type="button" class="btn btn-secondary btn-need-plus" id="btnToggleNeedAddCat" title="Tambah Kategori Bidang" aria-label="Tambah Kategori Bidang">+</button>
+            </div>
           </div>
           <div id="wrapNeedAddCat" class="need-inline-box hidden">
             <div style="font-weight: 800; font-size: 12px; margin-bottom: 6px; text-transform: uppercase;">Tambah Kategori / Bidang Baru</div>
@@ -778,24 +778,24 @@
 
   <nav class="bottom-nav hidden" id="bottomNav">
     <button type="button" class="nav-btn active" data-tab="beranda">
-      <img src="./assets/nav-beranda.webp" alt="" class="nav-icon-img" width="26" height="26" />
+      <img src="./assets/nav-beranda.webp" alt="" class="nav-icon-img" width="40" height="40" />
       <span>Beranda</span>
     </button>
     <button type="button" class="nav-btn" data-tab="tambah">
-      <img src="./assets/nav-tambah.webp" alt="" class="nav-icon-img" width="26" height="26" />
+      <img src="./assets/nav-tambah.webp" alt="" class="nav-icon-img" width="40" height="40" />
       <span>Tambah</span>
     </button>
     <button type="button" class="nav-btn" data-tab="riwayat">
-      <img src="./assets/nav-riwayat.webp" alt="" class="nav-icon-img" width="26" height="26" />
+      <img src="./assets/nav-riwayat.webp" alt="" class="nav-icon-img" width="40" height="40" />
       <span>Riwayat</span>
     </button>
     <button type="button" class="nav-btn" data-tab="reimburs">
-      <img src="./assets/nav-reimburs.webp" alt="" class="nav-icon-img" width="26" height="26" />
+      <img src="./assets/nav-reimburs.webp" alt="" class="nav-icon-img" width="40" height="40" />
       <span>Reimburs</span>
       <span id="navReimbBadge" class="nav-badge hidden">0</span>
     </button>
     <button type="button" class="nav-btn" data-tab="akun">
-      <img src="./assets/nav-akun.webp" alt="" class="nav-icon-img" width="26" height="26" />
+      <img src="./assets/nav-akun.webp" alt="" class="nav-icon-img" width="40" height="40" />
       <span>Akun</span>
     </button>
   </nav>

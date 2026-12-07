@@ -545,6 +545,35 @@ test('Aset Interface: Logo, 5 nav icons, banner depan splash, & avatar default c
   assert.ok(html.includes('need-filter-bar') && html.includes('select-text-only'), 'Filter dropdown teks bersimbol di Daftar Kebutuhan PIC tidak ditemukan');
   assert.ok(/\.select-text-only\s*\{[\s\S]*?border:\s*none;[\s\S]*?background-color:\s*transparent;/.test(css), 'Style .select-text-only tanpa bingkai putih hilang di app.css');
   assert.ok(appJs.includes('collectPicFilterBidangs') && appJs.includes('String(n.bidang || \'\').trim().toLowerCase() === myBidangKey'), 'Isolasi filter bidang PIC di Daftar Kebutuhan tidak lengkap');
+
+  // Verifikasi 1 baris Bidang/Kategori/(+), hirarki judul bold lebih besar, milestone bar 0% saat belum mulai, & ikon nav 40px
+  assert.ok(html.includes('class="need-cat-row"') && /id="btnToggleNeedAddCat"[^>]*>\+<\/button>/.test(html), 'Baris 1-row Bidang | Kategori | (+) belum sesuai');
+  assert.ok(/\.card h2\s*\{[\s\S]*?font-size:\s*19px;[\s\S]*?font-weight:\s*900;/.test(css), 'Hirarki ukuran judul h2 belum dipertegas');
+  assert.ok(/\.nav-icon-img\s*\{[\s\S]*?width:\s*40px;[\s\S]*?height:\s*40px;/.test(css), 'Ukuran ikon bottom nav belum diperbesar ke 40px');
+
+  const unstartedAdmin = computeDashboardMetrics({
+    isAdmin: true,
+    totalModal: 0,
+    totalSetorBalik: 0,
+    totalBelanjaRiil: 0,
+    sisaEvent: 0,
+    belumReimburs: 0,
+    sisaKasInduk: 0
+  });
+  assert.equal(unstartedAdmin.noBudgetYet, true);
+  assert.equal(unstartedAdmin.persenTersisa, 0);
+
+  const unstartedPic = computeDashboardMetrics({
+    isAdmin: false,
+    danaDiterima: 0,
+    disetorBalik: 0,
+    terpakaiPic: 0,
+    sisaPic: 0,
+    belumReimburs: 0
+  });
+  assert.equal(unstartedPic.noBudgetYet, true);
+  assert.equal(unstartedPic.persenTersisa, 0);
+  assert.ok(appJs.includes('xp <= 0 ? 0'), 'xpBar harus 0% saat 0 XP');
 });
 
 console.log(`\nALL ${passed} TESTS PASSED!`);

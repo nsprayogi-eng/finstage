@@ -1145,8 +1145,8 @@ function updateHeroXp() {
 
   $('rankBadge').textContent = rank;
   $('xpText').textContent = `${xp} XP`;
-  $('xpBar').style.width =
-    xp >= 400 ? '100%' : `${Math.min(100, Math.max(10, (xp % 200) / 2))}%`;
+  const xpPct = xp <= 0 ? 0 : Math.min(100, Math.max(5, Math.round((xp / 400) * 100)));
+  $('xpBar').style.width = `${xpPct}%`;
 }
 
 function renderAdminHistory(d) {
@@ -1240,7 +1240,9 @@ function renderDashboard(d) {
   $('warningSaldo').classList.toggle('hidden', !m.peringatanKritis);
 
   if (m.isAdmin) {
-    $('valPersen').textContent = `HP Anggaran Bersih: ${m.persenTersisa}% tersisa (${m.persen}% komitmen terpakai)`;
+    $('valPersen').textContent = m.noBudgetYet
+      ? 'Belum dimulai — belum ada modal masuk (0%)'
+      : `HP Anggaran Bersih: ${m.persenTersisa}% tersisa (${m.persen}% komitmen terpakai)`;
     $('judulRingkasan').textContent = 'Peti Kas Induk & Event';
     $('lblSisaUtama').textContent = 'Sisa Kas Fisik Event';
     $('valSisaUtama').textContent = rp(m.sisaFisik);
@@ -1280,7 +1282,9 @@ function renderDashboard(d) {
 
     renderAdminHistory(d);
   } else {
-    $('valPersen').textContent = `HP Kas: ${m.persenTersisa}% tersisa (${m.persen}% terpakai)`;
+    $('valPersen').textContent = m.noBudgetYet
+      ? 'Belum dimulai — belum ada dana masuk (0%)'
+      : `HP Kas: ${m.persenTersisa}% tersisa (${m.persen}% terpakai)`;
     $('judulRingkasan').textContent = `Dompet Kas PIC (${d.bidang})`;
     $('lblSisaUtama').textContent = 'Sisa Kas PIC Anda';
     $('valSisaUtama').textContent = rp(m.sisaPic);
