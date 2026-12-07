@@ -696,6 +696,19 @@ await testAsync('Test 10: Migrasi 0006 satuan dropdown (pcs/pax/day + manual) se
       appJs.includes('deleteCategory'),
     'app.js harus mendukung daftar satuan, tambah satuan manual, dan ubah/hapus kategori'
   );
+
+  const css = fs.readFileSync(path.join(PUBLIC_DIR, 'css/app.css'), 'utf8');
+  assert.ok(
+    appJs.includes('need-table-wrap') &&
+      appJs.includes('need-table') &&
+      appJs.includes('need-icon-btn') &&
+      appJs.includes('need-icon-shop') &&
+      appJs.includes('need-icon-edit') &&
+      appJs.includes('need-icon-del') &&
+      css.includes('.need-table-wrap') &&
+      css.includes('.need-icon-btn'),
+    'Daftar kebutuhan harus dirender sebagai tabel horisontal dengan tombol simbol warna tegas'
+  );
 });
 
 console.log(`\nALL ${passed} TESTS PASSED!`);

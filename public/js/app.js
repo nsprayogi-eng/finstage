@@ -2408,56 +2408,92 @@ function renderNeeds() {
   const filtered = getFilteredNeeds(needs);
 
   $('listNeeds').innerHTML = filtered.length
-    ? filtered
-        .map((n) => {
-          const isDone = n.status === 'COMPLETE';
-          const qty = Math.max(1, Number.parseInt(String(n.jumlah ?? 1), 10) || 1);
-          const satuan = String(n.satuan || '').trim() || 'pcs';
-          const statusPill = isDone
-            ? '<span class="pill pill-ok">COMPLETE</span>'
-            : '<span class="pill pill-warn">LISTED</span>';
-          const estText =
-            Number(n.estimasi_biaya || 0) > 0 ? `Est. ${rp(n.estimasi_biaya)}` : 'Tanpa estimasi';
-          const kategoriLabel = n.kategori ? escapeHtml(n.kategori) : 'Tanpa Kategori';
-          const bidangLabel = escapeHtml(n.bidang || '-');
-          const picLabel = escapeHtml(n.dibuat_oleh || n.bidang || '-');
-          const linkedPill = n.expense_id
-            ? `<span class="pill pill-kas">Tertaut Pengeluaran</span>`
-            : '';
+    ? `
+      <div class="need-table-wrap">
+        <table class="need-table" aria-label="Daftar Kebutuhan PIC">
+          <thead>
+            <tr>
+              <th>Kebutuhan</th>
+              <th class="num-col">Qty</th>
+              <th class="est-col">Estimasi</th>
+              <th>PIC</th>
+              <th class="status-col">Status</th>
+              ${!isLocked ? '<th class="act-col">Aksi</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>
+            ${filtered
+              .map((n) => {
+                const isDone = n.status === 'COMPLETE';
+                const qty = Math.max(1, Number.parseInt(String(n.jumlah ?? 1), 10) || 1);
+                const satuan = String(n.satuan || '').trim() || 'pcs';
+                const estText =
+                  Number(n.estimasi_biaya || 0) > 0 ? rp(n.estimasi_biaya) : '—';
+                const kategoriLabel = n.kategori ? escapeHtml(n.kategori) : 'Tanpa Kategori';
+                const bidangLabel = escapeHtml(n.bidang || '-');
+                const rawPic = String(n.dibuat_oleh || n.bidang || '-').trim();
+                const shortPic = rawPic.replace(/\s*\([^)]*\)\s*$/, '').trim() || rawPic;
+                const linkedBadge = n.expense_id
+                  ? `<span class="need-linked-tag" title="Tertaut ke transaksi pengeluaran">Tertaut</span>`
+                  : '';
+                const itemNameEsc = escapeHtml(n.nama_item || '');
 
-          let actionsHtml = '';
-          if (!isLocked) {
-            const shopBtn = !isDone
-              ? `<button type="button" class="btn btn-success btn-sm btn-shop-need" data-id="${escapeHtml(n.id)}">Belanja</button>`
-              : '';
-            const editBtn = `<button type="button" class="btn btn-secondary btn-sm btn-edit-need" data-id="${escapeHtml(n.id)}">Edit</button>`;
-            const toggleBtn = `<button type="button" class="btn btn-secondary btn-sm btn-toggle-need" data-id="${escapeHtml(n.id)}">${isDone ? 'Kembalikan LISTED' : 'Tandai COMPLETE'}</button>`;
-            const delBtn = `<button type="button" class="btn btn-danger btn-sm btn-del-need" data-id="${escapeHtml(n.id)}">Hapus</button>`;
-            actionsHtml = `<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:8px;">${shopBtn}${editBtn}${toggleBtn}${delBtn}</div>`;
-          }
+                let actionsCell = '';
+                if (!isLocked) {
+                  const shopBtn = !isDone
+                    ? `<button type="button" class="need-icon-btn need-icon-shop btn-shop-need" data-id="${escapeHtml(n.id)}" title="Belanja item ini" aria-label="Belanja ${itemNameEsc}">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="9" cy="21" r="1"></circle>
+                          <circle cx="20" cy="21" r="1"></circle>
+                          <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path>
+                        </svg>
+                      </button>`
+                    : '';
+                  const editBtn = `<button type="button" class="need-icon-btn need-icon-edit btn-edit-need" data-id="${escapeHtml(n.id)}" title="Edit item" aria-label="Edit ${itemNameEsc}">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 20h9"></path>
+                        <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+                      </svg>
+                    </button>`;
+                  const toggleIcon = isDone
+                    ? `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="1 4 1 10 7 10"></polyline>
+                        <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+                      </svg>`
+                    : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="20 6 9 17 4 12"></polyline>
+                      </svg>`;
+                  const toggleBtn = `<button type="button" class="need-icon-btn ${isDone ? 'need-icon-undo' : 'need-icon-complete'} btn-toggle-need" data-id="${escapeHtml(n.id)}" title="${isDone ? 'Kembalikan ke LISTED' : 'Tandai COMPLETE'}" aria-label="${isDone ? 'Kembalikan ke LISTED' : 'Tandai COMPLETE'} ${itemNameEsc}">${toggleIcon}</button>`;
+                  const delBtn = `<button type="button" class="need-icon-btn need-icon-del btn-del-need" data-id="${escapeHtml(n.id)}" title="Hapus item" aria-label="Hapus ${itemNameEsc}">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="3 6 5 6 21 6"></polyline>
+                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                        <path d="M10 11v6"></path>
+                        <path d="M14 11v6"></path>
+                        <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+                      </svg>
+                    </button>`;
+                  actionsCell = `<td class="need-col-actions"><div class="need-action-group">${shopBtn}${editBtn}${toggleBtn}${delBtn}</div></td>`;
+                }
 
-          return `
-            <div class="list-item need-card-item${isDone ? ' need-item-done' : ''}">
-              <div class="need-card-top">
-                <div class="need-card-title">${escapeHtml(n.nama_item)}</div>
-                <div class="need-card-badges">
-                  ${statusPill}
-                  ${linkedPill}
-                </div>
-              </div>
-              <div class="need-card-meta">
-                <span>${bidangLabel} • ${kategoriLabel}</span>
-                <span class="need-qty-badge">${qty} ${escapeHtml(satuan)}</span>
-              </div>
-              <div class="need-card-detail">
-                <span class="need-est-val">${escapeHtml(estText)}</span>
-                <span class="need-pic-name">PIC: ${picLabel}</span>
-              </div>
-              ${n.catatan ? `<div class="need-card-note">${escapeHtml(n.catatan)}</div>` : ''}
-              ${actionsHtml}
-            </div>`;
-        })
-        .join('')
+                return `
+                  <tr class="${isDone ? 'need-item-done' : ''}">
+                    <td class="need-col-item">
+                      <div class="need-tbl-name">${itemNameEsc}</div>
+                      <div class="need-tbl-sub">${bidangLabel} • ${kategoriLabel}${linkedBadge}</div>
+                      ${n.catatan ? `<div class="need-tbl-note">${escapeHtml(n.catatan)}</div>` : ''}
+                    </td>
+                    <td class="need-col-qty"><span class="need-tbl-qty">${qty} ${escapeHtml(satuan)}</span></td>
+                    <td class="need-col-est"><span class="need-tbl-est">${escapeHtml(estText)}</span></td>
+                    <td class="need-col-pic" title="${escapeHtml(rawPic)}">${escapeHtml(shortPic)}</td>
+                    <td class="need-col-status"><span class="need-status-badge ${isDone ? 'is-complete' : 'is-listed'}">${isDone ? 'COMPLETE' : 'LISTED'}</span></td>
+                    ${actionsCell}
+                  </tr>`;
+              })
+              .join('')}
+          </tbody>
+        </table>
+      </div>`
     : '<span class="muted">Belum ada item kebutuhan yang cocok dengan filter ini.</span>';
 
   $('listNeeds')
