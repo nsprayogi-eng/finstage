@@ -714,13 +714,17 @@ await testAsync('Test 10: Migrasi 0006 satuan dropdown (pcs/pax/day + manual) se
   assert.ok(
     appJs.includes('need-table-wrap') &&
       appJs.includes('need-table') &&
-      appJs.includes('need-icon-btn') &&
-      appJs.includes('need-icon-shop') &&
-      appJs.includes('need-icon-edit') &&
-      appJs.includes('need-icon-del') &&
+      appJs.includes('need-menu-wrap') &&
+      appJs.includes('need-menu-trigger') &&
+      appJs.includes('need-menu-dropdown') &&
+      !appJs.includes('<th>PIC</th>') &&
+      !appJs.includes('<th class="est-col">Estimasi</th>') &&
       css.includes('.need-table-wrap') &&
-      css.includes('.need-icon-btn'),
-    'Daftar kebutuhan harus dirender sebagai tabel horisontal dengan tombol simbol warna tegas'
+      css.includes('overflow: visible;') &&
+      css.includes('min-width: 100%;') &&
+      css.includes('.need-menu-trigger') &&
+      css.includes('.need-menu-dropdown'),
+    'Daftar kebutuhan harus berupa tabel 4 kolom (tanpa Estimasi & PIC) dengan menu aksi 3 titik (.need-menu-trigger & .need-menu-dropdown)'
   );
 });
 
