@@ -30,8 +30,7 @@
       <div class="hud-brand">
         <img id="hudLogoImg" class="hud-logo-img" src="./assets/logo-finstage.webp" alt="Logo FinStage" width="34" height="34" />
         <div class="hud-brand-text">
-          <div class="brand-title">FinStage <span class="ver-badge">v10.1.1</span></div>
-          <div class="brand-sub">Powered by Baam Entertainment</div>
+          <div class="brand-title"><span>FinStage</span><span class="ver-badge">v10.1.1</span></div>
         </div>
       </div>
       <div class="hud-actions">
@@ -496,6 +495,7 @@
           <option value="Kas PIC">Kas PIC</option>
           <option value="Pribadi">Dana Pribadi (Reimburs ke Kas Induk)</option>
         </select>
+        <div id="dibayarHelper" class="dibayar-helper hidden" role="status" aria-live="polite"></div>
 
         <button type="button" class="btn btn-success" id="btnSimpanExp">Selesaikan &amp; Simpan</button>
       </div>
@@ -842,6 +842,28 @@
       <div class="grid-2" style="margin-top: 8px;">
         <button type="button" class="btn btn-secondary" id="btnBatalEditCat">Batal</button>
         <button type="button" class="btn btn-success" id="btnSimpanEditCat">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL EDIT ALOKASI KAS PIC -->
+  <div id="modalEditAlokasi" class="modal-backdrop hidden">
+    <div class="card modal-box">
+      <h3>Edit Alokasi Kas PIC</h3>
+      <div id="editAlokMsg"></div>
+      <input type="hidden" id="editAlokId" />
+      <label for="editAlokTanggal">Tanggal Alokasi</label>
+      <input type="date" id="editAlokTanggal" />
+      <label for="editAlokBidang">Tujuan Kas PIC</label>
+      <select id="editAlokBidang"></select>
+      <label for="editAlokNominal">Nominal (Rp)</label>
+      <input type="text" id="editAlokNominal" inputmode="numeric" autocomplete="off" placeholder="0" />
+      <div class="nominal-preview" id="editAlokNominalPreview">Terbaca: Rp 0</div>
+      <label for="editAlokCatatan">Catatan (opsional)</label>
+      <input type="text" id="editAlokCatatan" placeholder="Catatan alokasi dana PIC" />
+      <div class="grid-2" style="margin-top: 8px;">
+        <button type="button" class="btn btn-secondary" id="btnBatalEditAlok">Batal</button>
+        <button type="button" class="btn btn-success" id="btnSimpanEditAlok">Simpan</button>
       </div>
     </div>
   </div>

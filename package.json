@@ -5,7 +5,11 @@
   "type": "module",
   "description": "FinStage - Pencatat Keuangan Event (Cloudflare Worker + D1 + R2 + Workers AI + PWA)",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "node --no-warnings --import tsx server.ts",
+    "start": "node --no-warnings --import tsx server.ts",
+    "build": "tsc --noEmit",
+    "lint": "tsc --noEmit && node --check public/js/app.js && node tests/verify_v10.mjs",
+    "dev:worker": "wrangler dev",
     "deploy": "wrangler deploy",
     "cf-typegen": "wrangler types",
     "typecheck": "tsc --noEmit",
@@ -21,5 +25,8 @@
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.171.0"
+  },
+  "dependencies": {
+    "tsx": "^4.23.15"
   }
 }

@@ -916,6 +916,99 @@ export async function handleAddAlokasi(
   return { status: 200, body: { ok: true, id } };
 }
 
+export async function handleEditAlokasi(
+  db: D1Database,
+  user: UserRecord,
+  req: ApiRequestPayload
+): Promise<HandlerResult> {
+  if (user.peran !== 'admin') {
+    return { status: 403, body: { ok: false, error: 'Hanya admin yang dapat mengubah alokasi PIC.' } };
+  }
+
+  const id = String(req.id || '').trim();
+  const tanggal = String(req.tanggal || '').trim();
+  const bidang = String(req.bidang || '').trim();
+  const nominal = Math.round(Number(req.nominal || 0));
+  const catatan = String(req.catatan || '').trim();
+
+  if (!id || !isValidIsoDate(tanggal) || !bidang || !Number.isFinite(nominal) || nominal <= 0) {
+    return {
+      status: 400,
+      body: {
+        ok: false,
+        error: 'ID alokasi, tanggal valid (YYYY-MM-DD), bidang tujuan, dan nominal (> 0) wajib diisi.'
+      }
+    };
+  }
+
+  const existing = await db
+    .prepare(`SELECT id, event_id, tanggal, bidang, nominal, catatan FROM allocations WHERE id = ?`)
+    .bind(id)
+    .first<{
+      id: string;
+      event_id: string;
+      tanggal: string;
+      bidang: string;
+      nominal: number;
+      catatan: string;
+    }>();
+
+  if (!existing) {
+    return { status: 404, body: { ok: false, error: 'Catatan alokasi tidak ditemukan.' } };
+  }
+
+  const access = await getEventAccess(db, user, existing.event_id);
+  if (!access.ok) return access.result;
+  const lockErr = assertEventWritable(access.event);
+  if (lockErr) return lockErr;
+
+  await db
+    .prepare(
+      `UPDATE allocations
+       SET tanggal = ?, bidang = ?, nominal = ?, catatan = ?
+       WHERE id = ?`
+    )
+    .bind(tanggal, bidang, nominal, catatan, id)
+    .run();
+
+  await logAudit(db, {
+    eventId: existing.event_id,
+    actorEmail: user.email,
+    action: 'editAlokasi',
+    targetId: id,
+    detail: {
+      before: {
+        tanggal: existing.tanggal,
+        bidang: existing.bidang,
+        nominal: existing.nominal,
+        catatan: existing.catatan
+      },
+      after: {
+        tanggal,
+        bidang,
+        nominal,
+        catatan
+      }
+    }
+  });
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      id,
+      alokasi: {
+        id,
+        event_id: existing.event_id,
+        tanggal,
+        bidang,
+        nominal,
+        catatan
+      }
+    }
+  };
+}
+
 export async function handleDeleteAlokasi(
   db: D1Database,
   user: UserRecord,
@@ -1007,13 +1100,34 @@ export async function handleAddExpense(
     };
   }
 
-  const catRow = await env.DB.prepare(
+  let catRow = await env.DB.prepare(
     `SELECT bidang, kategori
      FROM categories
      WHERE event_id = ? AND bidang = ? COLLATE NOCASE AND kategori = ? COLLATE NOCASE AND aktif = 'ya'`
   )
     .bind(eid, rawBidang, rawKategori)
     .first<{ bidang: string; kategori: string }>();
+
+  if (!catRow && rawKategori.toLowerCase() === 'umum') {
+    const existingActiveForBidang = await env.DB.prepare(
+      `SELECT 1 AS ok
+       FROM categories
+       WHERE event_id = ? AND bidang = ? COLLATE NOCASE AND aktif = 'ya'
+       LIMIT 1`
+    )
+      .bind(eid, rawBidang)
+      .first<{ ok: number }>();
+
+    if (!existingActiveForBidang) {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO categories (event_id, bidang, kategori, aktif)
+         VALUES (?, ?, 'Umum', 'ya')`
+      )
+        .bind(eid, rawBidang)
+        .run();
+      catRow = { bidang: rawBidang, kategori: 'Umum' };
+    }
+  }
 
   if (!catRow) {
     return {
@@ -1218,6 +1332,30 @@ export async function handleEditExpense(
   if (activeCat) {
     canonicalBidang = activeCat.bidang;
     canonicalKategori = activeCat.kategori;
+  } else if (kategori.toLowerCase() === 'umum') {
+    const existingActiveForBidang = await db
+      .prepare(
+        `SELECT 1 AS ok
+         FROM categories
+         WHERE event_id = ? AND bidang = ? COLLATE NOCASE AND aktif = 'ya'
+         LIMIT 1`
+      )
+      .bind(existing.event_id, targetBidang)
+      .first<{ ok: number }>();
+
+    if (!existingActiveForBidang) {
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO categories (event_id, bidang, kategori, aktif)
+           VALUES (?, ?, 'Umum', 'ya')`
+        )
+        .bind(existing.event_id, targetBidang)
+        .run();
+      canonicalBidang = targetBidang;
+      canonicalKategori = 'Umum';
+    } else if (!isSameOriginalCategory) {
+      return { status: 400, body: { ok: false, error: 'Kategori tidak valid atau nonaktif.' } };
+    }
   } else if (!isSameOriginalCategory) {
     return { status: 400, body: { ok: false, error: 'Kategori tidak valid atau nonaktif.' } };
   }

@@ -37,7 +37,12 @@ export async function sha256Hex(input: string | Uint8Array): Promise<string> {
 
 export async function timingSafeEqualStrings(a: string, b: string): Promise<boolean> {
   const [hashA, hashB] = await Promise.all([sha256Bytes(a), sha256Bytes(b)]);
-  return crypto.subtle.timingSafeEqual(hashA, hashB);
+  if (hashA.byteLength !== hashB.byteLength) return false;
+  let diff = 0;
+  for (let i = 0; i < hashA.byteLength; i++) {
+    diff |= hashA[i] ^ hashB[i];
+  }
+  return diff === 0;
 }
 
 export async function hashPinPbkdf2(

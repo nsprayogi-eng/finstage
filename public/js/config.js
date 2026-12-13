@@ -5,6 +5,7 @@ export function resolveDefaultApiUrl() {
       host === 'localhost' ||
       host === '127.0.0.1' ||
       host.endsWith('.workers.dev') ||
+      host.endsWith('.run.app') ||
       host === 'finstage.baamentertainment.com' ||
       host.endsWith('.baamentertainment.com')
     ) {

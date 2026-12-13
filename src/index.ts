@@ -16,6 +16,7 @@ import {
   handleDeleteModal,
   handleDeleteNeed,
   handleDeleteUser,
+  handleEditAlokasi,
   handleEditCategory,
   handleEditExpense,
   handleEditNeed,
@@ -268,6 +269,10 @@ export default {
           }
           case 'addAlokasi': {
             const out = await handleAddAlokasi(env.DB, user, req);
+            return jsonResponse(out.body, out.status, corsHeaders);
+          }
+          case 'editAlokasi': {
+            const out = await handleEditAlokasi(env.DB, user, req);
             return jsonResponse(out.body, out.status, corsHeaders);
           }
           case 'deleteAlokasi': {

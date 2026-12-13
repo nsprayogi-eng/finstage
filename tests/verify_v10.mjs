@@ -717,6 +717,7 @@ await testAsync('Test 10: Migrasi 0006 satuan dropdown (pcs/pax/day + manual) se
       appJs.includes('need-menu-wrap') &&
       appJs.includes('need-menu-trigger') &&
       appJs.includes('need-menu-dropdown') &&
+      appJs.includes('canManageRow') &&
       !appJs.includes('<th>PIC</th>') &&
       !appJs.includes('<th class="est-col">Estimasi</th>') &&
       css.includes('.need-table-wrap') &&
@@ -728,4 +729,78 @@ await testAsync('Test 10: Migrasi 0006 satuan dropdown (pcs/pax/day + manual) se
   );
 });
 
+await testAsync('Test 11: Fitur Edit Alokasi Kas PIC (backend handleEditAlokasi + modal #modalEditAlokasi)', async () => {
+  const handlersTs = fs.readFileSync(path.resolve(__dirname, '../src/handlers.ts'), 'utf8');
+  const indexTs = fs.readFileSync(path.resolve(__dirname, '../src/index.ts'), 'utf8');
+  const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(PUBLIC_DIR, 'js/app.js'), 'utf8');
+
+  assert.ok(
+    handlersTs.includes('export async function handleEditAlokasi') &&
+      handlersTs.includes("UPDATE allocations") &&
+      handlersTs.includes("action: 'editAlokasi'") &&
+      handlersTs.includes('before:') &&
+      handlersTs.includes('after:'),
+    'src/handlers.ts harus memiliki handleEditAlokasi dengan update allocations dan audit before/after'
+  );
+
+  assert.ok(
+    indexTs.includes('handleEditAlokasi') && indexTs.includes("case 'editAlokasi':"),
+    'src/index.ts harus mendaftarkan route case editAlokasi'
+  );
+
+  assert.ok(
+    html.includes('id="modalEditAlokasi"') &&
+      html.includes('id="editAlokTanggal"') &&
+      html.includes('id="editAlokBidang"') &&
+      html.includes('id="editAlokNominal"') &&
+      html.includes('id="editAlokNominalPreview"') &&
+      html.includes('id="editAlokCatatan"') &&
+      html.includes('id="btnBatalEditAlok"') &&
+      html.includes('id="btnSimpanEditAlok"'),
+    'public/index.html harus memuat modal #modalEditAlokasi lengkap dengan seluruh field dan tombolnya'
+  );
+
+  assert.ok(
+    appJs.includes("bindNominalInput('editAlokNominal', 'editAlokNominalPreview')") &&
+      appJs.includes('btn-edit-alokasi') &&
+      appJs.includes("apiCall('editAlokasi'") &&
+      appJs.includes('openEditAlokasiModal'),
+    'public/js/app.js harus menghubungkan modal edit alokasi, tombol Edit di renderAdminHistory, dan apiCall editAlokasi'
+  );
+});
+
+await testAsync('Test 12: Penguatan input Admin untuk PIC (bidang lengkap, fallback kategori Umum, helper Dibayar Dari, & jejak Input)', async () => {
+  const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(PUBLIC_DIR, 'js/app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(PUBLIC_DIR, 'css/app.css'), 'utf8');
+  const handlersTs = fs.readFileSync(path.resolve(__dirname, '../src/handlers.ts'), 'utf8');
+
+  assert.ok(
+    html.includes('id="dibayarHelper"'),
+    'public/index.html harus memuat elemen helper #dibayarHelper di bawah #inpDibayar'
+  );
+  assert.ok(
+    appJs.includes('collectKnownBidangs') &&
+      appJs.includes('state.dashboard.rabList') &&
+      appJs.includes('state.dashboard.picWallets') &&
+      appJs.includes('<option value="Umum">Umum (Default)</option>') &&
+      appJs.includes('function updateDibayarHelper()') &&
+      appJs.includes('function extractShortActorName(') &&
+      appJs.includes('Input: ${escapeHtml(inputBy)}') &&
+      appJs.includes('Input: ${escapeHtml(needInputBy)}'),
+    'public/js/app.js harus memuat bidang PIC gabungan, fallback kategori Umum, helper Dibayar Dari, dan label Input: [Nama]'
+  );
+  assert.ok(
+    css.includes('.dibayar-helper') && css.includes('.owner-meta'),
+    'public/css/app.css harus memuat style .dibayar-helper dan .owner-meta'
+  );
+  assert.ok(
+    handlersTs.includes("rawKategori.toLowerCase() === 'umum'"),
+    'src/handlers.ts harus mendukung fallback kategori default Umum saat bidang PIC belum memiliki kategori aktif'
+  );
+});
+
 console.log(`\nALL ${passed} TESTS PASSED!`);
+
+

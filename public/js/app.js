@@ -256,6 +256,7 @@ bindNominalInput('rabPagu', 'rabPaguPreview');
 bindNominalInput('retNominal', 'retNominalPreview');
 bindNominalInput('needEstimasi', 'needEstimasiPreview');
 bindNominalInput('editNeedEstimasi', 'editNeedEstimasiPreview');
+bindNominalInput('editAlokNominal', 'editAlokNominalPreview');
 
 function bindPinInput(inputId) {
   const el = $(inputId);
@@ -495,6 +496,7 @@ async function renderOfflineQueueModal() {
           if ([...$('inpDibayar').options].some((o) => o.value === p.dibayar_dari)) {
             $('inpDibayar').value = p.dibayar_dari;
           }
+          updateDibayarHelper();
           if (p.notaBase64) {
             state.notaBase64 = p.notaBase64;
             $('previewNota').src = p.notaBase64;
@@ -924,6 +926,7 @@ function enterEventApp(shouldFetch, initialTab = 'beranda', replaceRoute = false
   $('inpDibayar').innerHTML = isAdmin
     ? `<option value="Kas Induk">Kas Induk</option><option value="Kas PIC">Kas PIC</option><option value="Pribadi">Dana Pribadi (Reimburs ke Kas Induk)</option>`
     : `<option value="Kas PIC">Kas PIC</option><option value="Pribadi">Dana Pribadi (Reimburs ke Kas Induk)</option>`;
+  updateDibayarHelper();
 
   $('katBidang').value = isAdmin ? '' : state.user.bidang;
   $('katBidang').disabled = !isAdmin;
@@ -1084,6 +1087,10 @@ window.addEventListener('popstate', () => {
     closeModal('modalEditCategory', true);
     return;
   }
+  if (!$('modalEditAlokasi').classList.contains('hidden')) {
+    closeModal('modalEditAlokasi', true);
+    return;
+  }
   if (!$('modalReimb').classList.contains('hidden')) {
     closeModal('modalReimb', true);
     return;
@@ -1177,6 +1184,117 @@ function updateHeroXp() {
   $('xpBar').style.width = `${xpPct}%`;
 }
 
+function populateEditAlokasiBidangDropdown(currentBidang = '') {
+  const sel = $('editAlokBidang');
+  if (!sel) return;
+
+  const byBidang = new Map();
+  (cachedUsers || []).forEach((u) => {
+    if (u.peran !== 'pic' || u.aktif === false) return;
+    const cleanBidang = String(u.bidang || '').trim();
+    if (!cleanBidang || cleanBidang.toLowerCase() === 'semua') return;
+    const key = cleanBidang.toLowerCase();
+    if (!byBidang.has(key)) {
+      byBidang.set(key, { bidang: cleanBidang, pics: [] });
+    }
+    const label = u.nama ? `${u.nama} (${u.email})` : u.email;
+    if (label) byBidang.get(key).pics.push(label);
+  });
+
+  const groups = [...byBidang.values()].sort((a, b) => a.bidang.localeCompare(b.bidang));
+  const cleanCurrent = String(currentBidang || '').trim();
+  const optionsHtml = [];
+
+  if (groups.length) {
+    groups.forEach((g) => {
+      optionsHtml.push(
+        `<option value="${escapeHtml(g.bidang)}">${escapeHtml(g.bidang)} — ${escapeHtml(g.pics.join(', '))}</option>`
+      );
+    });
+    if (
+      cleanCurrent &&
+      !groups.some((g) => g.bidang.toLowerCase() === cleanCurrent.toLowerCase())
+    ) {
+      optionsHtml.push(
+        `<option value="${escapeHtml(cleanCurrent)}">${escapeHtml(cleanCurrent)} (Saat ini)</option>`
+      );
+    }
+  } else {
+    const fallbackBidangs = dedupeCaseInsensitive([
+      ...state.categories.filter((c) => c.aktif === 'ya').map((c) => c.bidang),
+      cleanCurrent
+    ]);
+    fallbackBidangs.forEach((b) => {
+      optionsHtml.push(`<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`);
+    });
+  }
+
+  sel.innerHTML = optionsHtml.length
+    ? optionsHtml.join('')
+    : '<option value="">-- Belum ada tujuan Kas PIC --</option>';
+
+  const matched = [...sel.options].find(
+    (o) => o.value.trim().toLowerCase() === cleanCurrent.toLowerCase()
+  );
+  if (matched) {
+    sel.value = matched.value;
+  } else if (sel.options.length) {
+    sel.selectedIndex = 0;
+  }
+}
+
+function openEditAlokasiModal(alokId) {
+  const aloks = (state.dashboard && Array.isArray(state.dashboard.daftarAlokasi))
+    ? state.dashboard.daftarAlokasi
+    : [];
+  const item = aloks.find((a) => a.id === alokId);
+  if (!item) return;
+
+  showMsg('editAlokMsg', '', 'info');
+  $('editAlokId').value = item.id || '';
+  $('editAlokTanggal').value = String(item.tanggal || '').slice(0, 10) || todayStr();
+  populateEditAlokasiBidangDropdown(item.bidang || '');
+  setNominalValue('editAlokNominal', 'editAlokNominalPreview', Number(item.nominal || 0));
+  $('editAlokCatatan').value = item.catatan || '';
+  openModal('modalEditAlokasi');
+}
+
+$('btnBatalEditAlok').addEventListener('click', () => closeModal('modalEditAlokasi'));
+$('btnSimpanEditAlok').addEventListener('click', async () => {
+  const id = $('editAlokId').value.trim();
+  const tanggal = $('editAlokTanggal').value.trim();
+  const bidang = $('editAlokBidang').value.trim();
+  const nominal = parseNominal($('editAlokNominal').value);
+  const catatan = $('editAlokCatatan').value.trim();
+
+  if (!id || !tanggal || !bidang || nominal <= 0) {
+    return showMsg(
+      'editAlokMsg',
+      'Tanggal, tujuan Kas PIC, dan nominal (> 0) wajib diisi.',
+      'danger'
+    );
+  }
+
+  try {
+    $('btnSimpanEditAlok').disabled = true;
+    showMsg('editAlokMsg', '', 'info');
+    await apiCall('editAlokasi', {
+      id,
+      tanggal,
+      bidang,
+      nominal,
+      catatan
+    });
+    showGameToast('ALOKASI BERHASIL DIPERBARUI!', 'coin');
+    closeModal('modalEditAlokasi');
+    refreshBootstrap();
+  } catch (err) {
+    showMsg('editAlokMsg', err.message, 'danger');
+  } finally {
+    $('btnSimpanEditAlok').disabled = false;
+  }
+});
+
 function renderAdminHistory(d) {
   const modals = Array.isArray(d.daftarModal) ? d.daftarModal : [];
   const aloks = Array.isArray(d.daftarAlokasi) ? d.daftarAlokasi : [];
@@ -1186,6 +1304,7 @@ function renderAdminHistory(d) {
       id: m.id || '',
       kind: 'MODAL',
       tanggal: String(m.tanggal || '').slice(0, 10),
+      bidang: '',
       judul: m.sumber || 'Modal Masuk',
       catatan: m.catatan || '',
       nominal: Number(m.nominal || 0)
@@ -1194,6 +1313,7 @@ function renderAdminHistory(d) {
       id: a.id || '',
       kind: 'ALOKASI',
       tanggal: String(a.tanggal || '').slice(0, 10),
+      bidang: String(a.bidang || '').trim(),
       judul: `Alokasi ke ${a.bidang || '-'}`,
       catatan: a.catatan || '',
       nominal: Number(a.nominal || 0)
@@ -1204,6 +1324,10 @@ function renderAdminHistory(d) {
     ? combined
         .slice(0, 20)
         .map((item) => {
+          const editBtn =
+            item.kind === 'ALOKASI' && item.id && !isLocked
+              ? `<button type="button" class="btn btn-secondary btn-sm btn-edit-alokasi" data-id="${escapeHtml(item.id)}">Edit</button>`
+              : '';
           const delBtn =
             item.id && !isLocked
               ? `<button type="button" class="btn btn-danger btn-sm btn-del-admin-hist" data-kind="${item.kind}" data-id="${escapeHtml(item.id)}" data-title="${escapeHtml(item.judul)}" data-nom="${item.nominal}">Hapus</button>`
@@ -1217,12 +1341,19 @@ function renderAdminHistory(d) {
             </div>
             <div style="display:flex; gap:8px; align-items:center;">
               <strong class="${item.kind === 'MODAL' ? 'alok-plus' : ''}">${item.kind === 'MODAL' ? '+' : ''}${rp(item.nominal)}</strong>
+              ${editBtn}
               ${delBtn}
             </div>
           </div>`;
         })
         .join('')
     : '<span class="muted">Belum ada catatan modal atau alokasi pada event ini.</span>';
+
+  $('listAdminHistory').querySelectorAll('.btn-edit-alokasi').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openEditAlokasiModal(btn.dataset.id);
+    });
+  });
 
   $('listAdminHistory').querySelectorAll('.btn-del-admin-hist').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -1679,11 +1810,46 @@ function populateRegisteredPicAllocationDropdown() {
   sel.value = matched ? matched.bidang : groups[0].bidang;
 }
 
+function extractShortActorName(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  const parenIdx = text.indexOf('(');
+  const base = parenIdx > 0 ? text.slice(0, parenIdx).trim() : text;
+  return base || text;
+}
+
+function updateDibayarHelper() {
+  const el = $('dibayarHelper');
+  if (!el) return;
+  const isAdmin = Boolean(state.user && state.user.peran === 'admin');
+  if (!isAdmin) {
+    el.textContent = '';
+    el.className = 'dibayar-helper hidden';
+    return;
+  }
+
+  const sumber = $('inpDibayar') ? $('inpDibayar').value : 'Kas Induk';
+  const bidang = ($('inpBidang') && $('inpBidang').value.trim()) || 'PIC';
+  el.className = 'dibayar-helper';
+
+  if (sumber === 'Kas Induk') {
+    el.classList.add('is-induk');
+    el.textContent =
+      'Dibayar langsung oleh Bendahara dari Kas Induk (tidak memotong saldo tunai Kas PIC).';
+  } else if (sumber === 'Kas PIC') {
+    el.classList.add('is-pic');
+    el.textContent = `Perhatian: Nominal akan memotong saldo dompet tunai Kas PIC ${bidang}.`;
+  } else {
+    el.classList.add('is-pribadi');
+    el.textContent = 'Dicatat sebagai talangan pribadi yang perlu direimburs.';
+  }
+}
+
 function populateBidangDropdown() {
   const isAdmin = state.user && state.user.peran === 'admin';
-  const aktifCats = state.categories.filter((c) => c.aktif === 'ya');
+  const knownBidangs = collectKnownBidangs();
   const bidangList = isAdmin
-    ? dedupeCaseInsensitive(aktifCats.map((c) => c.bidang))
+    ? (knownBidangs.length ? knownBidangs : ['Umum'])
     : [state.user.bidang];
 
   const prevInpBidang = $('inpBidang').value;
@@ -1699,8 +1865,8 @@ function populateBidangDropdown() {
   $('inpBidang').disabled = !isAdmin;
 
   $('listBidangDatalist').innerHTML = dedupeCaseInsensitive([
-    ...state.categories.map((c) => c.bidang),
-    ...(cachedUsers || []).filter((u) => u.peran === 'pic' && u.aktif !== false).map((u) => u.bidang)
+    ...knownBidangs,
+    ...state.categories.map((c) => c.bidang)
   ])
     .map((b) => `<option value="${escapeHtml(b)}">`)
     .join('');
@@ -1721,6 +1887,7 @@ function populateBidangDropdown() {
     }
   }
   populateKategoriDropdown('inpBidang', 'inpKategori');
+  updateDibayarHelper();
   populateNeedDropdowns();
   populateRegisteredPicAllocationDropdown();
 }
@@ -1736,10 +1903,14 @@ function populateKategoriDropdown(bidangElId, katElId) {
     .map((c) => c.kategori);
   $(katElId).innerHTML = list.length
     ? list.map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('')
-    : '<option value="">-- Tambah kategori di menu Akun --</option>';
+    : '<option value="Umum">Umum (Default)</option>';
 }
 
-$('inpBidang').addEventListener('change', () => populateKategoriDropdown('inpBidang', 'inpKategori'));
+$('inpBidang').addEventListener('change', () => {
+  populateKategoriDropdown('inpBidang', 'inpKategori');
+  updateDibayarHelper();
+});
+$('inpDibayar').addEventListener('change', updateDibayarHelper);
 $('editBidang').addEventListener('change', () => populateKategoriDropdown('editBidang', 'editKategori'));
 
 /* ==================== DAFTAR KEBUTUHAN & SUPERVISI PIC ==================== */
@@ -1881,14 +2052,23 @@ function collectKnownBidangs() {
     const key = clean.toLowerCase();
     if (!seen.has(key)) seen.set(key, clean);
   };
-  (state.categories || []).forEach((c) => addBidang(c.bidang));
-  (state.dashboard && state.dashboard.picWallets ? state.dashboard.picWallets : []).forEach((w) =>
+  (cachedUsers || []).forEach((u) => {
+    if (u.peran === 'pic' && u.aktif !== false) addBidang(u.bidang);
+  });
+  (state.categories || []).forEach((c) => {
+    if (c.aktif === 'ya') addBidang(c.bidang);
+  });
+  (state.dashboard && Array.isArray(state.dashboard.rabList) ? state.dashboard.rabList : []).forEach((b) =>
+    addBidang(b.bidang)
+  );
+  if (state.dashboard && state.dashboard.rabBidang && state.dashboard.rabBidang.bidang) {
+    addBidang(state.dashboard.rabBidang.bidang);
+  }
+  (state.dashboard && Array.isArray(state.dashboard.picWallets) ? state.dashboard.picWallets : []).forEach((w) =>
     addBidang(w.bidang)
   );
+  (state.categories || []).forEach((c) => addBidang(c.bidang));
   (state.needs || []).forEach((n) => addBidang(n.bidang));
-  (cachedUsers || []).forEach((u) => {
-    if (u.peran === 'pic') addBidang(u.bidang);
-  });
   return [...seen.values()];
 }
 
@@ -2033,12 +2213,19 @@ function populateNeedKategoriDropdown() {
     .filter((c) => c.aktif === 'ya' && c.bidang.trim().toLowerCase() === bidang)
     .map((c) => c.kategori);
   const unique = [...new Set(list)];
-  $('needKategori').innerHTML =
-    `<option value="">-- Tanpa Kategori (Opsional) --</option>` +
-    unique.map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('');
-  if (prevKat) {
-    const matched = unique.find((k) => k.trim().toLowerCase() === prevKat.trim().toLowerCase());
-    if (matched) $('needKategori').value = matched;
+  if (unique.length) {
+    $('needKategori').innerHTML =
+      `<option value="">-- Tanpa Kategori (Opsional) --</option>` +
+      unique.map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('');
+    if (prevKat) {
+      const matched = unique.find((k) => k.trim().toLowerCase() === prevKat.trim().toLowerCase());
+      if (matched) $('needKategori').value = matched;
+    }
+  } else {
+    $('needKategori').innerHTML =
+      `<option value="Umum">Umum (Default)</option>` +
+      `<option value="">-- Tanpa Kategori (Opsional) --</option>`;
+    $('needKategori').value = prevKat === '' ? 'Umum' : prevKat;
   }
   syncNeedSelectedCatActions();
   if (!$('wrapNeedAddCat').classList.contains('hidden')) {
@@ -2188,12 +2375,15 @@ function startShoppingFromNeed(needId) {
   if (matchedBidang) {
     $('inpBidang').value = matchedBidang.value;
     populateKategoriDropdown('inpBidang', 'inpKategori');
+    updateDibayarHelper();
   } else if (item.bidang) {
-    showMsg(
-      'addMsg',
-      `Bidang "${item.bidang}" belum memiliki kategori aktif. Tambahkan kategori bidang terlebih dahulu di Beranda → Kebutuhan atau menu Akun.`,
-      'warn'
-    );
+    const opt = document.createElement('option');
+    opt.value = item.bidang;
+    opt.textContent = item.bidang;
+    $('inpBidang').appendChild(opt);
+    $('inpBidang').value = item.bidang;
+    populateKategoriDropdown('inpBidang', 'inpKategori');
+    updateDibayarHelper();
   }
 
   if (item.kategori) {
@@ -2429,6 +2619,11 @@ function renderNeeds() {
         closeAllNeedMenus();
       }
     });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeAllNeedMenus();
+      }
+    });
   }
 
   $('listNeeds').innerHTML = filtered.length
@@ -2454,41 +2649,51 @@ function renderNeeds() {
                 const linkedBadge = n.expense_id
                   ? `<span class="need-linked-tag" title="Tertaut ke transaksi pengeluaran">Tertaut</span>`
                   : '';
+                const needInputBy = extractShortActorName(n.dibuat_oleh);
+                const needOwnerMeta = needInputBy
+                  ? `<span class="owner-meta" title="${escapeHtml(n.dibuat_oleh)}">Input: ${escapeHtml(needInputBy)}</span>`
+                  : '';
                 const itemNameEsc = escapeHtml(n.nama_item || '');
+                const canManageRow =
+                  isAdmin || String(n.bidang || '').trim().toLowerCase() === myBidangKey;
 
                 let actionsCell = '';
                 if (!isLocked) {
-                  const shopBtn = !isDone
-                    ? `<button type="button" class="need-menu-item is-shop btn-shop-need" data-id="${escapeHtml(n.id)}">🛒 Belanja</button>`
-                    : '';
-                  const editBtn = `<button type="button" class="need-menu-item is-edit btn-edit-need" data-id="${escapeHtml(n.id)}">✏️ Edit</button>`;
-                  const toggleBtn = `<button type="button" class="need-menu-item is-toggle btn-toggle-need" data-id="${escapeHtml(n.id)}">${isDone ? '↩️ Kembalikan LISTED' : '✅ Tandai COMPLETE'}</button>`;
-                  const delBtn = `<button type="button" class="need-menu-item is-del btn-del-need" data-id="${escapeHtml(n.id)}">🗑️ Hapus</button>`;
-                  actionsCell = `
-                    <td class="need-col-actions">
-                      <div class="need-menu-wrap">
-                        <button type="button" class="need-menu-trigger" aria-label="Menu aksi ${itemNameEsc}" aria-expanded="false" title="Aksi">
-                          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                            <circle cx="12" cy="5" r="2.2"></circle>
-                            <circle cx="12" cy="12" r="2.2"></circle>
-                            <circle cx="12" cy="19" r="2.2"></circle>
-                          </svg>
-                        </button>
-                        <div class="need-menu-dropdown hidden" role="menu">
-                          ${shopBtn}
-                          ${editBtn}
-                          ${toggleBtn}
-                          ${delBtn}
+                  if (canManageRow) {
+                    const shopBtn = !isDone
+                      ? `<button type="button" class="need-menu-item is-shop btn-shop-need" role="menuitem" data-id="${escapeHtml(n.id)}">🛒 Belanja</button>`
+                      : '';
+                    const editBtn = `<button type="button" class="need-menu-item is-edit btn-edit-need" role="menuitem" data-id="${escapeHtml(n.id)}">✏️ Edit</button>`;
+                    const toggleBtn = `<button type="button" class="need-menu-item is-toggle btn-toggle-need" role="menuitem" data-id="${escapeHtml(n.id)}">${isDone ? '↩️ Kembalikan LISTED' : '✅ Tandai COMPLETE'}</button>`;
+                    const delBtn = `<button type="button" class="need-menu-item is-del btn-del-need" role="menuitem" data-id="${escapeHtml(n.id)}">🗑️ Hapus</button>`;
+                    actionsCell = `
+                      <td class="need-col-actions">
+                        <div class="need-menu-wrap">
+                          <button type="button" class="need-menu-trigger" aria-label="Menu aksi ${itemNameEsc}" aria-haspopup="menu" aria-expanded="false" title="Aksi">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                              <circle cx="12" cy="5" r="2.2"></circle>
+                              <circle cx="12" cy="12" r="2.2"></circle>
+                              <circle cx="12" cy="19" r="2.2"></circle>
+                            </svg>
+                          </button>
+                          <div class="need-menu-dropdown hidden" role="menu">
+                            ${shopBtn}
+                            ${editBtn}
+                            ${toggleBtn}
+                            ${delBtn}
+                          </div>
                         </div>
-                      </div>
-                    </td>`;
+                      </td>`;
+                  } else {
+                    actionsCell = `<td class="need-col-actions"><span class="muted">-</span></td>`;
+                  }
                 }
 
                 return `
                   <tr class="${isDone ? 'need-item-done' : ''}">
                     <td class="need-col-item">
                       <div class="need-tbl-name">${itemNameEsc}</div>
-                      <div class="need-tbl-sub">${bidangLabel} • ${kategoriLabel}${linkedBadge}</div>
+                      <div class="need-tbl-sub">${bidangLabel} • ${kategoriLabel}${linkedBadge}${needOwnerMeta}</div>
                       ${n.catatan ? `<div class="need-tbl-note">${escapeHtml(n.catatan)}</div>` : ''}
                     </td>
                     <td class="need-col-qty"><span class="need-tbl-qty">${qty} ${escapeHtml(satuan)}</span></td>
@@ -3138,6 +3343,7 @@ function resetTambahForm() {
   $('ocrStatus').classList.add('hidden');
   state.notaBase64 = '';
   clearActiveNeed();
+  updateDibayarHelper();
 }
 
 /* ==================== RIWAYAT, EDIT, HAPUS, & EKSPOR ==================== */
@@ -3198,7 +3404,10 @@ function renderRiwayat() {
           const delBtn = canModify
             ? `<button type="button" class="btn btn-danger btn-sm btn-del-exp" data-id="${escapeHtml(e.id)}">Hapus</button>`
             : '';
-          const pencatat = e.oleh ? ` • Oleh: ${escapeHtml(e.oleh)}` : '';
+          const inputBy = extractShortActorName(e.oleh);
+          const pencatat = inputBy
+            ? `<span class="owner-meta" title="${escapeHtml(e.oleh)}">Input: ${escapeHtml(inputBy)}</span>`
+            : '';
 
           return `
             <div class="list-item">
@@ -3401,9 +3610,8 @@ function openEditModal(id) {
   $('editKeterangan').value = item.keterangan || '';
 
   const isAdmin = state.user && state.user.peran === 'admin';
-  const activeBidangs = state.categories.filter((c) => c.aktif === 'ya').map((c) => c.bidang);
   const bidangList = isAdmin
-    ? [...new Set([...activeBidangs, item.bidang].filter(Boolean))]
+    ? dedupeCaseInsensitive([...collectKnownBidangs(), item.bidang])
     : [state.user.bidang];
 
   $('editBidang').innerHTML = bidangList
@@ -4164,8 +4372,7 @@ async function loadUsersList() {
     cachedUsers = users || [];
     const activeCount = cachedUsers.filter((u) => u.aktif !== false).length;
     $('accSubUsers').textContent = `${activeCount} aktif • ${cachedUsers.length} akun terdaftar`;
-    populateNeedDropdowns();
-    populateRegisteredPicAllocationDropdown();
+    populateBidangDropdown();
     renderUsrBidangQuickChips();
     renderUsersListUI();
   } catch (e) {
