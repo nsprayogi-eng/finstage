@@ -869,8 +869,16 @@ function enterEventApp(shouldFetch, initialTab = 'beranda', replaceRoute = false
   $('lblEventAktif').textContent = `Event: ${state.eventName || state.eventId}`;
 
   const isAdmin = state.user && state.user.peran === 'admin';
-  $('heroName').textContent = `${state.user.nama} (${isAdmin ? 'Admin' : 'PIC ' + state.user.bidang})`;
-  $('heroSub').textContent = `${APP_CONFIG.appName} • ${APP_CONFIG.poweredBy}`;
+  const isSuper = Boolean(
+    state.user &&
+      (state.user.is_super_admin ||
+        String(state.user.email || '').trim().toLowerCase() === SUPER_ADMIN_EMAIL)
+  );
+  $('heroName').textContent = isSuper
+    ? 'Super Admin'
+    : isAdmin
+      ? 'Admin'
+      : `PIC ${state.user.bidang || ''}`.trim();
   $('accNama').textContent = state.user.nama;
   $('accEmail').textContent = state.user.email;
   $('accInfo').textContent = `Peran: ${String(state.user.peran || 'pic').toUpperCase()} | Bidang: ${state.user.bidang}`;

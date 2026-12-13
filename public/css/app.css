@@ -222,6 +222,9 @@ header.hud {
 }
 
 #heroName {
+  font-weight: 900;
+  font-size: 15px;
+  line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
