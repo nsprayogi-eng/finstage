@@ -1,5 +1,5 @@
 // Service Worker untuk PWA FinStage (v10.1.0)
-const CACHE_NAME = 'finstage-v10.1.1';
+const CACHE_NAME = 'finstage-v10.1.2';
 const NETWORK_TIMEOUT_MS = 3500;
 
 const APP_SHELL = [
@@ -59,7 +59,9 @@ self.addEventListener('activate', (event) => {
 function fetchWithTimeout(request, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
+  return fetch(request, { signal: controller.signal, cache: 'no-cache' }).finally(() =>
+    clearTimeout(timer)
+  );
 }
 
 self.addEventListener('fetch', (event) => {

@@ -17,7 +17,7 @@ export function resolveDefaultApiUrl() {
 
 export const APP_CONFIG = {
   appName: 'FinStage',
-  version: 'v10.1.1',
+  version: 'v10.1.2',
   poweredBy: 'Powered by Baam Entertainment',
   defaultApiUrl: resolveDefaultApiUrl()
 };

@@ -1,6 +1,6 @@
 {
   "name": "finstage-v10",
-  "version": "10.1.1",
+  "version": "10.1.2",
   "private": true,
   "type": "module",
   "description": "FinStage - Pencatat Keuangan Event (Cloudflare Worker + D1 + R2 + Workers AI + PWA)",
